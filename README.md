@@ -102,6 +102,17 @@ plugin_manager install_bundle target=<本仓库路径>/dsh-plugin-input-polish
 
 两种方式装的是同一份代码：方式一取 npm 上的发布包，方式二用 `link:` 指向你的克隆目录（改代码立刻生效，适合自己改插件）。装完刷新页面即可看到效果；插件的开关在 设置 → 插件 里。
 
+## 作为插件索引源
+
+仓库根目录的 [index.json](index.json) 是插件市场索引（格式 1），列出五个插件的 npm 版本、分类和兼容范围；DSH 的 Discover 直接读它。
+
+在 DSH 里打开 **插件 → Discover → 添加索引源**，粘贴下面任意一个地址：
+
+- Git 仓库（读取默认分支根目录的 `index.json`）：`https://github.com/Lieakks/dsh-plugins`
+- 直接 JSON 地址：`https://raw.githubusercontent.com/Lieakks/dsh-plugins/main/index.json`
+
+`index.json` 随仓库维护：**每次发布新版本**都要在对应插件下补一条 `versions`（`version`、`publishTimestamp`、`engines.dsh` 与包内保持一致），否则市场里看到的还是旧版本。分类、标签等 id 在 `metadata` 里声明。
+
 ## 修改后重新安装
 
 改代码后必须重装一次，浏览器才会加载新的客户端包：

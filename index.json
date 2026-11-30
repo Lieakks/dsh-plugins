@@ -1,0 +1,141 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Lieakks DSH Plugins",
+    "zh": "Lieakks 插件集"
+  },
+  "description": {
+    "en": "A small plugin set for DeepSeek Harness: inline Markdown editor, account balance, skins, quota meter and input polish.",
+    "zh": "DeepSeek Harness 的小插件集：侧边栏 Markdown 编辑器、账号余额、皮肤、额度消耗与输入润色。"
+  },
+  "metadata": {
+    "categories": {
+      "interface": { "title": { "en": "Interface", "zh": "界面" } },
+      "appearance": { "title": { "en": "Appearance", "zh": "外观" } },
+      "usage": { "title": { "en": "Usage & costs", "zh": "用量与费用" } },
+      "tools": { "title": { "en": "Tools", "zh": "工具" } }
+    }
+  },
+  "plugins": [
+    {
+      "name": "@lieakks/dsh-markdown-editor",
+      "title": { "en": "Inline Markdown editor", "zh": "侧边栏 Markdown 编辑器" },
+      "description": {
+        "en": "Edit Markdown inside the right Sidebar preview: a Typora-style instant-render mode, a split live preview, source and preview views, saved back to the same workspace file.",
+        "zh": "在右侧边栏预览里直接编辑 Markdown：所见即所得（Vditor 即时渲染）、分栏实时预览、源码与预览，保存回同一个工作区文件。"
+      },
+      "author": "Lieakks",
+      "icon": "https://raw.githubusercontent.com/Lieakks/dsh-plugins/main/dsh-markdown-editor/icon.svg",
+      "homepage": "https://github.com/Lieakks/dsh-plugins/tree/main/dsh-markdown-editor",
+      "repository": { "url": "https://github.com/Lieakks/dsh-plugins", "directory": "dsh-markdown-editor" },
+      "metadata": {
+        "category": "interface",
+        "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "markdown", "editor", "vditor"]
+      },
+      "versions": [
+        {
+          "version": "1.1.2",
+          "publishTimestamp": 1796048727,
+          "source": { "type": "npm", "registry": "https://registry.npmjs.org/" },
+          "engines": { "dsh": ">=0.2.2-rc.5 <0.2.3" }
+        }
+      ]
+    },
+    {
+      "name": "@lieakks/dsh-account-balance",
+      "title": { "en": "Account balance", "zh": "账号余额" },
+      "description": {
+        "en": "Shows the signed-in DeepSeek account balance in the sidebar footer, with a consumption delta and automatic refresh.",
+        "zh": "侧边栏底部常驻显示账号余额，消耗时浮出增量，页面可见时自动刷新。"
+      },
+      "author": "Lieakks",
+      "icon": "https://raw.githubusercontent.com/Lieakks/dsh-plugins/main/dsh-account-balance/icon.svg",
+      "homepage": "https://github.com/Lieakks/dsh-plugins/tree/main/dsh-account-balance",
+      "repository": { "url": "https://github.com/Lieakks/dsh-plugins", "directory": "dsh-account-balance" },
+      "metadata": {
+        "category": "usage",
+        "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "balance", "account"]
+      },
+      "versions": [
+        {
+          "version": "1.0.2",
+          "publishTimestamp": 1796048669,
+          "source": { "type": "npm", "registry": "https://registry.npmjs.org/" },
+          "engines": { "dsh": ">=0.2.2-rc.5 <0.2.3" }
+        }
+      ]
+    },
+    {
+      "name": "@lieakks/dsh-skins",
+      "title": { "en": "Skins", "zh": "皮肤" },
+      "description": {
+        "en": "Skin palettes, a custom background image and text contrast controls for the Harness Web UI.",
+        "zh": "多套配色皮肤、自定义背景图（保留透明通道）与文字对比度调节。"
+      },
+      "author": "Lieakks",
+      "icon": "https://raw.githubusercontent.com/Lieakks/dsh-plugins/main/dsh-skins/icon.svg",
+      "homepage": "https://github.com/Lieakks/dsh-plugins/tree/main/dsh-skins",
+      "repository": { "url": "https://github.com/Lieakks/dsh-plugins", "directory": "dsh-skins" },
+      "metadata": {
+        "category": "appearance",
+        "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "theme", "skin", "wallpaper"]
+      },
+      "versions": [
+        {
+          "version": "1.0.2",
+          "publishTimestamp": 1796048644,
+          "source": { "type": "npm", "registry": "https://registry.npmjs.org/" },
+          "engines": { "dsh": ">=0.2.2-rc.5 <0.2.3" }
+        }
+      ]
+    },
+    {
+      "name": "@lieakks/dsh-quota-meter",
+      "title": { "en": "Quota meter", "zh": "额度消耗" },
+      "description": {
+        "en": "Shows per-session credit consumption below the composer, attributed to the sessions that were running.",
+        "zh": "输入框下方显示本会话已用额度，按期间运行过的会话分摊余额下降。"
+      },
+      "author": "Lieakks",
+      "icon": "https://raw.githubusercontent.com/Lieakks/dsh-plugins/main/dsh-quota-meter/icon.svg",
+      "homepage": "https://github.com/Lieakks/dsh-plugins/tree/main/dsh-quota-meter",
+      "repository": { "url": "https://github.com/Lieakks/dsh-plugins", "directory": "dsh-quota-meter" },
+      "metadata": {
+        "category": "usage",
+        "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "usage", "credits"]
+      },
+      "versions": [
+        {
+          "version": "1.0.2",
+          "publishTimestamp": 1796048616,
+          "source": { "type": "npm", "registry": "https://registry.npmjs.org/" },
+          "engines": { "dsh": ">=0.2.2-rc.5 <0.2.3" }
+        }
+      ]
+    },
+    {
+      "name": "@lieakks/dsh-plugin-input-polish",
+      "title": { "en": "Input polish", "zh": "输入润色" },
+      "description": {
+        "en": "A composer button that rewrites the current draft with a model, using the session as context.",
+        "zh": "输入框旁的「润色」按钮：用模型结合本会话上下文改写当前草稿，结果写回输入框。"
+      },
+      "author": "Lieakks",
+      "icon": "https://raw.githubusercontent.com/Lieakks/dsh-plugins/main/dsh-plugin-input-polish/icon.svg",
+      "homepage": "https://github.com/Lieakks/dsh-plugins/tree/main/dsh-plugin-input-polish",
+      "repository": { "url": "https://github.com/Lieakks/dsh-plugins", "directory": "dsh-plugin-input-polish" },
+      "metadata": {
+        "category": "tools",
+        "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "prompt", "composer"]
+      },
+      "versions": [
+        {
+          "version": "1.0.1",
+          "publishTimestamp": 1796048862,
+          "source": { "type": "npm", "registry": "https://registry.npmjs.org/" },
+          "engines": { "dsh": ">=0.2.2-rc.5 <0.2.3" }
+        }
+      ]
+    }
+  ]
+}
