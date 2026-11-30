@@ -13,9 +13,10 @@
  *   GET  /markdown-inline-editor/vditor/...   the vendored Vditor runtime
  *
  * Security has one home, here:
- * - every route asks the composition's `connection` service for a rejection
- *   first (the Host/Origin fence and the browser authentication), exactly like
- *   the shipped open-in-app routes;
+ * - every route applies the Host/Origin fence and browser authentication. DSH
+ *   0.2.3 admits the request in `webServer` and passes the route its Peer, so the
+ *   route refuses a non-owner Peer; DSH 0.2.2 hands the handler no Peer, so the
+ *   route asks the `connection` service (`requestRejection`, or `admit`);
  * - the file must be an existing regular Markdown file that is not itself a
  *   symbolic link and whose real path stays inside the live Session's effective
  *   working directory, so a browser request cannot reach arbitrary host paths
@@ -316,16 +317,68 @@ async function saveRoute(res, target, facts, body) {
 }
 
 /**
+ * Apply the browser trust fence to one web route.
+ *
+ * DSH 0.2.3 admits the request in `webServer` and passes the route its Peer, so
+ * the route only refuses a non-owner Peer. On 0.2.2 the handler receives no
+ * Peer and asks the `connection` service instead (`requestRejection` where it
+ * exists, otherwise `admit`). Anything that cannot be verified is refused.
+ * @param ctx - host context carrying the optional connection service.
+ * @param req - the incoming request whose headers carry its credentials.
+ * @param res - the response to end when the request is refused.
+ * @param peer - the Peer the web server admitted, on DSH builds that pass one.
+ * @returns true when the request was refused and its response ended.
+ */
+function refuseRequest(ctx, req, res, peer) {
+  if (peer !== undefined && peer !== null) {
+    if (peer.principal === undefined || peer.principal.kind !== 'owner') {
+      res.statusCode = 403
+      res.end()
+      return true
+    }
+    return false
+  }
+  const connection = ctx.connection
+  if (connection !== undefined && connection !== null) {
+    if (typeof connection.requestRejection === 'function') {
+      const rejection = connection.requestRejection({ headers: req.headers })
+      if (rejection !== undefined) {
+        res.statusCode = rejection
+        res.end()
+        return true
+      }
+      return false
+    }
+    if (typeof connection.admit === 'function') {
+      let admission
+      try {
+        admission = connection.admit({ headers: req.headers })
+      } catch (error) {
+        console.error('[markdown-inline-editor] connection admission failed', error)
+        res.statusCode = 503
+        res.end()
+        return true
+      }
+      const rejection = admission === undefined || admission === null ? undefined : admission.rejection
+      if (rejection !== undefined) {
+        res.statusCode = rejection
+        res.end()
+        return true
+      }
+      return false
+    }
+  }
+  res.statusCode = 403
+  res.end()
+  return true
+}
+
+/**
  * One route dispatch: trust fence, method, media type, bounded body, target
  * resolution, then the operation itself.
  */
-async function dispatch(ctx, req, res, operation) {
-  const rejection = ctx.connection.requestRejection({ headers: req.headers })
-  if (rejection !== undefined) {
-    res.statusCode = rejection
-    res.end()
-    return
-  }
+async function dispatch(ctx, req, res, operation, peer) {
+  if (refuseRequest(ctx, req, res, peer)) return
   if (req.method !== 'POST') {
     res.statusCode = 405
     res.setHeader('allow', 'POST')
@@ -368,9 +421,9 @@ async function dispatch(ctx, req, res, operation) {
 
 /** Route handler wrapper: one failure cannot take down the web server. */
 function safeHandler(ctx, operation) {
-  return async (req, res) => {
+  return async (req, res, peer) => {
     try {
-      await dispatch(ctx, req, res, operation)
+      await dispatch(ctx, req, res, operation, peer)
     } catch (error) {
       if (res.headersSent) {
         res.end()
@@ -396,14 +449,9 @@ export function apply(ctx) {
     path: SAVE_PATH,
     handler: safeHandler(ctx, 'save'),
   }), `markdown-inline-editor: POST ${SAVE_PATH}`)
-  const vendorHandler = async (req, res) => {
+  const vendorHandler = async (req, res, peer) => {
     try {
-      const rejection = ctx.connection.requestRejection({ headers: req.headers })
-      if (rejection !== undefined) {
-        res.statusCode = rejection
-        res.end()
-        return
-      }
+      if (refuseRequest(ctx, req, res, peer)) return
       await serveVendor(req, res)
     } catch (error) {
       if (res.headersSent) {

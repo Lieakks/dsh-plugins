@@ -1,6 +1,6 @@
 {
   "name": "@lieakks/dsh-markdown-editor",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "license": "MIT",
   "description": "Inline Markdown editor for the right Sidebar's document preview, with a Typora-style instant-render mode",
   "repository": {
@@ -21,7 +21,7 @@
     "access": "public"
   },
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.2.3"
+    "dsh": ">=0.2.2-rc.5 <0.2.4-0"
   },
   "type": "module",
   "exports": {
