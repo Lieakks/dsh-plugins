@@ -1006,6 +1006,14 @@ window.__ModuleLoader__.load({
         // can dial it down to zero and keep only the blur.
         const veil = clamp(state.veil, 0, 0.9);
         const frost = glassDark ? `rgba(14, 18, 22, ${veil})` : `rgba(250, 250, 251, ${veil})`;
+        // A dialog is its own board. Its surface is a normal panel token (DSH
+        // 0.3.0's Settings modal paints `--dsw-alias-bg-layer-2`), so under a
+        // wallpaper it stays glass and the page reads straight through the
+        // dialog. Paint it (almost) opaque instead; the mask around it keeps
+        // the frost, so the wallpaper only shows outside the dialog.
+        const board = glassDark
+          ? `rgba(14, 18, 22, ${Math.max(veil, 0.93)})`
+          : `rgba(250, 250, 251, ${Math.max(veil, 0.95)})`;
         styleElement.textContent = `
           html, body {
             background-image: linear-gradient(rgba(${tint}, ${dim}), rgba(${tint}, ${dim})), url("${cssUrl(wallpaper.value)}") !important;
@@ -1019,6 +1027,9 @@ window.__ModuleLoader__.load({
             background-color: ${frost} !important;
             backdrop-filter: blur(22px) saturate(1.06);
             transition: background-color 200ms ease, backdrop-filter 200ms ease;
+          }
+          [role='dialog'][aria-modal='true'] {
+            background-color: ${board} !important;
           }
           [${BACKDROP_ATTR}], [${BACKDROP_ATTR}] * { text-shadow: none; }
           /*
