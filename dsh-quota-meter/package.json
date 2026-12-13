@@ -1,6 +1,6 @@
 {
   "name": "@lieakks/dsh-quota-meter",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "license": "MIT",
   "description": "Per-session credit consumption below the composer",
   "repository": {
@@ -20,7 +20,7 @@
     "access": "public"
   },
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.2.3"
+    "dsh": ">=0.2.2-rc.5 <0.3.1-0"
   },
   "type": "module",
   "exports": {

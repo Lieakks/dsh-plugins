@@ -1,6 +1,6 @@
 {
   "name": "@lieakks/dsh-account-balance",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "license": "MIT",
   "description": "Shows the signed-in DeepSeek account balance in the sidebar footer",
   "repository": {
@@ -20,7 +20,7 @@
     "access": "public"
   },
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.2.3"
+    "dsh": ">=0.2.2-rc.5 <0.3.1-0"
   },
   "type": "module",
   "exports": {

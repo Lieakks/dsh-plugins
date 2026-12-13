@@ -1,6 +1,6 @@
 {
   "name": "@lieakks/dsh-skins",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "license": "MIT",
   "description": "Skin palettes and a custom background image for the Harness Web UI",
   "repository": {
@@ -21,7 +21,7 @@
     "access": "public"
   },
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.2.3"
+    "dsh": ">=0.2.2-rc.5 <0.3.1-0"
   },
   "type": "module",
   "exports": {
