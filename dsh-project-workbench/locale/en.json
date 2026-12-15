@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Project workbench",
+    "description": "Adds a Project workbench entry to the DSH sidebar. Open it to switch projects and use six views: overview, progress tracking, milestones, risk management, documents, and stakeholder relations. It supports weighted progress, milestone completion updates, an expandable Gantt chart of milestone dates and progress, a 5×5 risk matrix, a document register, a stakeholder map with communication strategy, and local JSON import and export. All project data stays in this browser's localStorage; nothing is uploaded to a server or synchronized with the assistant, other browsers, or other devices. Turning the plugin off removes the entry while keeping the data. The workbench content is Chinese-first: the sidebar entry, panel title, and module tabs follow the DSH locale (zh and en), while the remaining UI copy is currently Chinese-only."
+  }
+}

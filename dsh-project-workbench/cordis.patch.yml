@@ -1,0 +1,3 @@
+- insert:
+    - id: project-workbench
+      name: '@lieakks/dsh-project-workbench'

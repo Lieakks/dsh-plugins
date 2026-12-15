@@ -1,6 +1,6 @@
 # DSH 插件集
 
-给 DeepSeek Harness 的 Web 界面补五个小功能：**侧边栏账号余额**、**整站皮肤（可换背景图）**、**会话额度消耗**、**侧边栏 Markdown 编辑器**、**输入框润色**。
+给 DeepSeek Harness 的 Web 界面补六个功能：**项目工作台**、**侧边栏账号余额**、**整站皮肤（可换背景图）**、**会话额度消耗**、**侧边栏 Markdown 编辑器**、**输入框润色**。
 
 ![整窗效果](docs/screenshots/overview.jpg)
 
@@ -10,13 +10,14 @@
 
 | 插件 | 作用 | 出现在 |
 |---|---|---|
+| [`项目工作台`](dsh-project-workbench) | 在主面板里管项目：进度、节点与甘特图、风险矩阵、文档台账、周边关系地图 | 侧边栏公文包图标 → 主面板 |
 | [`账号余额`](dsh-account-balance) | 随时看到账号余额，消耗时浮出增量 | 左侧边栏底部 |
 | [`皮肤`](dsh-skins) | 多套配色、自定义背景图、文字对比度 | 设置 → 皮肤 |
 | [`额度消耗`](dsh-quota-meter) | 本会话已花多少额度 | 输入框下方 |
 | [`Markdown 编辑器`](dsh-markdown-editor) | 在文件预览里直接改 Markdown：所见即所得 / 分栏 / 源码 / 预览 | 右侧边栏文件预览 |
 | [`输入润色`](dsh-plugin-input-polish) | 点一下用专用的润色模型把草稿改写得具体可执行，模型与提示词都能改 | 输入框工具行左侧 |
 
-五个插件互相独立，可以只装其中一个（润色与额度消耗会互相配合，见「额度消耗」一节）。各插件的当前版本与变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+这些插件互相独立，可以只装其中一个（润色与额度消耗会互相配合，见「额度消耗」一节）。各插件的当前版本与变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 使用
 
@@ -76,6 +77,16 @@ Ctrl/Cmd+S 或「保存」写回同一个文件；磁盘文件被改动时按钮
 - 任务跑在 Host 侧：切到别的会话、离开对话界面都不会中断，回到该会话时自动把结果写回草稿（前提是这期间草稿没被改动过）
 - 转圈时再点一下按钮 = 取消
 
+### 项目工作台
+
+侧边栏的公文包图标打开一个原生主面板工作台，六个标签页分别是：
+
+- **项目总览 / 进度追踪**：按节点权重计算综合进度，对照计划基线看走势；用滑块或 ±5% 步进更新节点完成度，自动记录每日快照并预测完成时间。进度页里可以**展开节点甘特图**，按时间轴查看各节点的起止日期、状态、逾期与完成度。
+- **项目节点 / 风险管理**：管理节点的起止日期、负责人、权重与进度；用 5×5 风险矩阵管理概率、影响、等级、应对策略与责任人。
+- **项目文档 / 周边关系**：登记文档元数据与链接，维护周边角色的影响力、关注度、立场与沟通策略（带关系地图）。
+- 支持多个项目、新建/编辑/删除项目、JSON 导入导出和演示数据恢复；首次打开自带两个演示项目。
+- 所有数据只保存在浏览器 localStorage（`hengtu.workspace.v1`），不会上传；详见 [插件 README](dsh-project-workbench/README.md)。
+
 ## 安装
 
 前提：已安装 DeepSeek Harness，并能使用插件管理器（`plugin_manager`）。
@@ -90,6 +101,8 @@ plugin_manager install_bundle target=@lieakks/dsh-markdown-editor
 plugin_manager install_bundle target=@lieakks/dsh-plugin-input-polish
 ```
 
+项目工作台尚未发布到 npm，暂未列入上面的包名安装；请使用下面的本地目录方式。
+
 ### 方式二：克隆仓库后按本地目录安装
 
 ```
@@ -98,13 +111,14 @@ plugin_manager install_bundle target=<本仓库路径>/dsh-skins
 plugin_manager install_bundle target=<本仓库路径>/dsh-quota-meter
 plugin_manager install_bundle target=<本仓库路径>/dsh-markdown-editor
 plugin_manager install_bundle target=<本仓库路径>/dsh-plugin-input-polish
+plugin_manager install_bundle target=<本仓库路径>/dsh-project-workbench
 ```
 
-两种方式装的是同一份代码：方式一取 npm 上的发布包，方式二用 `link:` 指向你的克隆目录（改代码立刻生效，适合自己改插件）。装完刷新页面即可看到效果；插件的开关在 设置 → 插件 里。
+对已经发布到 npm 的五个插件，两种方式装的是同一份代码：方式一取 npm 上的发布包，方式二用 `link:` 指向你的克隆目录（改代码立刻生效，适合自己改插件）。项目工作台目前请用方式二安装。装完刷新页面即可看到效果；插件的开关在 设置 → 插件 里。
 
 ## 作为插件索引源
 
-仓库根目录的 [index.json](index.json) 是插件市场索引（格式 1），列出五个插件的 npm 版本、分类和兼容范围；DSH 的 Discover 直接读它。
+仓库根目录的 [index.json](index.json) 是插件市场索引（格式 1），列出五个已发布 npm 插件的版本、分类和兼容范围；DSH 的 Discover 直接读它。项目工作台尚未发布到 npm，因此暂未列入 `index.json`。
 
 在 DSH 里打开 **插件 → Discover → 添加索引源**，粘贴下面任意一个地址：
 
@@ -122,7 +136,7 @@ plugin_manager remove_bundle  target=@lieakks/dsh-account-balance
 plugin_manager install_bundle target=<本仓库路径>/dsh-account-balance
 ```
 
-（只改 `index.js` 这类 Host 端代码时无需重装。）
+（只改 `index.js` 这类 Host 端代码时无需重装；本地目录安装的插件改了 `client.js` 后按上面命令重装或重新组合。）
 
 如果装的是 npm 发布包，不走上面这两条命令，直接在 设置 → 插件 里卸载重装即可。
 
@@ -134,6 +148,14 @@ npm install      # 首次需要
 node build.mjs
 ```
 
+项目工作台也一样，改完 `src/` 后需要重新构建客户端包：
+
+```
+cd dsh-project-workbench
+npm install
+npm run build
+```
+
 ## 版本与发版
 
 插件版本以各自目录里的 `package.json` 的 `version` 为准，变更记录见 [CHANGELOG.md](CHANGELOG.md)。
@@ -141,12 +163,13 @@ node build.mjs
 - 单个插件发布：`git tag -a <短名>-v<版本> -m "<说明>"`，例如 `markdown-editor-v1.1.0`（短名即去掉 `dsh-` 前缀的目录名）
 - 整套快照：`git tag -a v<版本> -m "<说明>"`（历史标签 `v0.1.0` – `v0.6.0` 即此含义）
 - 发版前先把该插件的 `version` 升上去、在 CHANGELOG 补一节；只改代码不升版本，不算一次发布
-- 兼容性：`engines.dsh` 只写验证过的窗口。五个插件当前都是 `>=0.2.2-rc.5 <0.3.1-0`（覆盖 0.2.2 / 0.2.3 / 0.3.0 三条补丁线，实测 0.2.2-rc.3、0.2.2-rc.5、0.2.3-alpha.3、0.3.0-rc.1）；DSH 跨补丁线后先在新版本上验证，再放宽上界并发布
-- 上 npm：`npm publish`，版本号必须递增（发过的版本不能重发）；五个包都在 `@lieakks/` 这个 scope 下
+- 兼容性：`engines.dsh` 只写验证过的窗口。其余五个插件当前是 `>=0.2.2-rc.5 <0.3.1-0`（覆盖 0.2.2 / 0.2.3 / 0.3.0 三条补丁线，实测 0.2.2-rc.3、0.2.2-rc.5、0.2.3-alpha.3、0.3.0-rc.1）；项目工作台在 `0.3.0-rc.2` 上验证，声明为 `>=0.3.0-rc.2 <0.3.1-0`。DSH 跨补丁线后先在新版本上验证，再放宽上界并发布
+- 上 npm：`npm publish`，版本号必须递增（发过的版本不能重发）；目前五个已发布包都在 `@lieakks/` 这个 scope 下，项目工作台的包名是 `@lieakks/dsh-project-workbench`，待发布。
 
 ## 说明
 
-- 账号余额、皮肤、额度消耗只用浏览器本地存储（`localStorage` / IndexedDB），不上传图片、不联网保存数据；Markdown 编辑器只读写当前会话工作区里的文件，不联网。
+- 账号余额、皮肤、额度消耗和项目工作台只用浏览器本地存储（`localStorage` / IndexedDB），不上传图片、不联网保存数据；Markdown 编辑器只读写当前会话工作区里的文件，不联网。
+- 项目工作台的全部项目数据（节点、风险、文档、周边关系等）保存在浏览器 localStorage，不随 DSH 会话同步，也不会自动发给助手；换浏览器或清理站点数据前请在「工作区设置」导出 JSON 备份。
 - 输入润色会把**当前草稿**和本会话**最近 12 条消息**（合计不超过 6000 字符）发给设置里选定的模型服务；这次请求不写入会话日志，也不进对话历史。不想发就把该插件关掉。
 - Markdown 编辑器内置的 Vditor 为 MIT 协议，版权与第三方库清单见该插件目录下的 `THIRD-PARTY-NOTICES.md`。
 - 余额通过 Harness 自带的账号接口读取，浏览器侧拿不到登录凭据。
@@ -162,3 +185,4 @@ node build.mjs
 - 输入润色：草稿含 `@` 引用时按钮不可用（替换整段会丢掉引用），草稿上限 4000 字符；润色期间草稿被改动或已发送时，结果会被丢弃而不是覆盖。
 - 输入润色：模型 id 来自账号侧动态下发的目录，换 provider 或该模型下线后会提示「润色模型不可用」，需要到 设置 → 通用 重新选一个。
 - 输入润色：每次点击都是一次额外的模型请求（默认低思考档位），消耗计入发起它的会话。
+- 项目工作台：纯客户端插件，不含 Agent 工具、多人协作、文件上传或服务端持久化；文档只记录元数据与 http(s) 链接。界面内容以中文为主，入口/标题/标签页跟随 DSH 语言（中/英文）。
