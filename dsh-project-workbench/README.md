@@ -38,7 +38,13 @@ A local-first project management workbench that lives inside the DSH Web UI as a
 
 ## 安装
 
-项目工作台目前尚未发布到 npm，请从本仓库按本地目录安装：
+从 npm 安装：
+
+```text
+plugin_manager install_bundle target=@lieakks/dsh-project-workbench
+```
+
+或从本仓库按本地目录安装：
 
 ```text
 plugin_manager install_bundle target=<本仓库路径>/dsh-project-workbench

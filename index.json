@@ -5,8 +5,8 @@
     "zh": "Lieakks 插件集"
   },
   "description": {
-    "en": "A small plugin set for DeepSeek Harness: inline Markdown editor, account balance, skins, quota meter and input polish.",
-    "zh": "DeepSeek Harness 的小插件集：侧边栏 Markdown 编辑器、账号余额、皮肤、额度消耗与输入润色。"
+    "en": "A small plugin set for DeepSeek Harness: project workbench with Gantt progress tracking, inline Markdown editor, account balance, skins, quota meter and input polish.",
+    "zh": "DeepSeek Harness 的小插件集：项目工作台（含甘特图）、侧边栏 Markdown 编辑器、账号余额、皮肤、额度消耗与输入润色。"
   },
   "metadata": {
     "categories": {
@@ -17,6 +17,30 @@
     }
   },
   "plugins": [
+    {
+      "name": "@lieakks/dsh-project-workbench",
+      "title": { "en": "Project workbench", "zh": "项目工作台" },
+      "description": {
+        "en": "A local-first project workbench inside the DSH main panel: progress tracking with an expandable Gantt chart, milestones, a 5×5 risk matrix, document metadata and a stakeholder map.",
+        "zh": "集成在 DSH 主面板的本地项目工作台：进度追踪（含可展开甘特图）、节点、5×5 风险矩阵、文档台账与周边关系地图。"
+      },
+      "author": "Lieakks",
+      "icon": "https://raw.githubusercontent.com/Lieakks/dsh-plugins/main/dsh-project-workbench/icon.svg",
+      "homepage": "https://github.com/Lieakks/dsh-plugins/tree/main/dsh-project-workbench",
+      "repository": { "url": "https://github.com/Lieakks/dsh-plugins", "directory": "dsh-project-workbench" },
+      "metadata": {
+        "category": "tools",
+        "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "project-management", "workbench", "gantt"]
+      },
+      "versions": [
+        {
+          "version": "1.0.1",
+          "publishTimestamp": 1797431891,
+          "source": { "type": "npm", "registry": "https://registry.npmjs.org/" },
+          "engines": { "dsh": ">=0.3.0-rc.2 <0.3.1-0" }
+        }
+      ]
+    },
     {
       "name": "@lieakks/dsh-markdown-editor",
       "title": { "en": "Inline Markdown editor", "zh": "侧边栏 Markdown 编辑器" },

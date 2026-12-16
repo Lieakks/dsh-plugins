@@ -99,9 +99,8 @@ plugin_manager install_bundle target=@lieakks/dsh-skins
 plugin_manager install_bundle target=@lieakks/dsh-quota-meter
 plugin_manager install_bundle target=@lieakks/dsh-markdown-editor
 plugin_manager install_bundle target=@lieakks/dsh-plugin-input-polish
+plugin_manager install_bundle target=@lieakks/dsh-project-workbench
 ```
-
-项目工作台尚未发布到 npm，暂未列入上面的包名安装；请使用下面的本地目录方式。
 
 ### 方式二：克隆仓库后按本地目录安装
 
@@ -114,11 +113,11 @@ plugin_manager install_bundle target=<本仓库路径>/dsh-plugin-input-polish
 plugin_manager install_bundle target=<本仓库路径>/dsh-project-workbench
 ```
 
-对已经发布到 npm 的五个插件，两种方式装的是同一份代码：方式一取 npm 上的发布包，方式二用 `link:` 指向你的克隆目录（改代码立刻生效，适合自己改插件）。项目工作台目前请用方式二安装。装完刷新页面即可看到效果；插件的开关在 设置 → 插件 里。
+六个插件两种方式装的是同一份代码：方式一取 npm 上的发布包，方式二用 `link:` 指向你的克隆目录（改代码立刻生效，适合自己改插件）。装完刷新页面即可看到效果；插件的开关在 设置 → 插件 里。
 
 ## 作为插件索引源
 
-仓库根目录的 [index.json](index.json) 是插件市场索引（格式 1），列出五个已发布 npm 插件的版本、分类和兼容范围；DSH 的 Discover 直接读它。项目工作台尚未发布到 npm，因此暂未列入 `index.json`。
+仓库根目录的 [index.json](index.json) 是插件市场索引（格式 1），列出六个插件的 npm 版本、分类和兼容范围；DSH 的 Discover 直接读它。
 
 在 DSH 里打开 **插件 → Discover → 添加索引源**，粘贴下面任意一个地址：
 
@@ -164,7 +163,7 @@ npm run build
 - 整套快照：`git tag -a v<版本> -m "<说明>"`（历史标签 `v0.1.0` – `v0.6.0` 即此含义）
 - 发版前先把该插件的 `version` 升上去、在 CHANGELOG 补一节；只改代码不升版本，不算一次发布
 - 兼容性：`engines.dsh` 只写验证过的窗口。其余五个插件当前是 `>=0.2.2-rc.5 <0.3.1-0`（覆盖 0.2.2 / 0.2.3 / 0.3.0 三条补丁线，实测 0.2.2-rc.3、0.2.2-rc.5、0.2.3-alpha.3、0.3.0-rc.1）；项目工作台在 `0.3.0-rc.2` 上验证，声明为 `>=0.3.0-rc.2 <0.3.1-0`。DSH 跨补丁线后先在新版本上验证，再放宽上界并发布
-- 上 npm：`npm publish`，版本号必须递增（发过的版本不能重发）；目前五个已发布包都在 `@lieakks/` 这个 scope 下，项目工作台的包名是 `@lieakks/dsh-project-workbench`，待发布。
+- 上 npm：`npm publish`，版本号必须递增（发过的版本不能重发）；六个包都在 `@lieakks/` 这个 scope 下。
 
 ## 说明
 

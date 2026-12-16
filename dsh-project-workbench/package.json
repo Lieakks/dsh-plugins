@@ -1,6 +1,6 @@
 {
   "name": "@lieakks/dsh-project-workbench",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT",
   "description": "Local-first project management workbench inside DSH: progress tracking with an expandable Gantt chart, milestones, risks, documents, and stakeholder relations.",
   "repository": {
