@@ -1,8 +1,8 @@
 {
   "name": "@lieakks/dsh-project-workbench",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "license": "MIT",
-  "description": "Local-first project management workbench inside DSH: progress tracking with an expandable Gantt chart, milestones, risks, documents, and stakeholder relations.",
+  "description": "A local project management workbench for DSH: hierarchical milestones with rollups, progress tracking and Gantt, a 5×5 risk matrix, documents, stakeholder relations, and folder-based Host storage.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Lieakks/dsh-plugins.git",
@@ -17,7 +17,8 @@
     "workbench",
     "gantt",
     "risk",
-    "stakeholder"
+    "stakeholder",
+    "hierarchy"
   ],
   "publishConfig": {
     "access": "public"
@@ -36,6 +37,7 @@
     "index.js",
     "client.js",
     "cordis.patch.yml",
+    "host/storage.js",
     "locale/*.json",
     "icon.svg",
     "README.md",
@@ -58,6 +60,9 @@
     "build": "node scripts/build-client.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.20.0"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",

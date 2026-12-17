@@ -148,3 +148,5 @@ export const PROJECT_COLORS = PROJECT_TONES.map((tone) => tone.id);
 export const STORAGE_KEY = 'hengtu.workspace.v1';
 /** Raw workspace data that failed validation is preserved here before the working copy is replaced. */
 export const STORAGE_BACKUP_KEY = 'hengtu.workspace.v1.unreadable';
+/** Small marker that says the browser cache may contain edits not confirmed in the project folders. */
+export const STORAGE_META_KEY = 'hengtu.workspace.v1.meta';

@@ -1,8 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { MILESTONE_CATEGORIES, MILESTONE_STATUS_LABELS } from '../constants';
 import { addDays, formatMonthDay, todayISO } from '../lib/format';
+import { descendantIds, flattenMilestoneTree } from '../lib/hierarchy';
 import { collectOwnerOptions } from '../lib/people';
-import { normalizeMilestone, resolveMilestoneRanges, statusForProgress } from '../lib/project';
+import {
+  defaultNewMilestoneDates,
+  milestoneCanUseParent,
+  normalizeMilestone,
+  resolveMilestoneRanges,
+  statusForProgress,
+} from '../lib/project';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { Milestone, MilestoneInput, MilestoneStatus } from '../types';
 import { Modal } from './Modal';
@@ -12,12 +19,15 @@ interface MilestoneFormModalProps {
   open: boolean;
   onClose: () => void;
   milestone?: Milestone | null;
+  /** Preselect a parent when the form is opened from a node's "add child" action. */
+  initialParentId?: string | null;
 }
 
 interface MilestoneFormState {
   title: string;
   description: string;
   owner: string;
+  parentId: string;
   startDate: string;
   dueDate: string;
   status: MilestoneStatus;
@@ -34,31 +44,36 @@ const WEIGHT_OPTIONS = [
   { value: 5, label: '5 · 关键' },
 ];
 
-function defaultMilestoneDates(projectStartDate: string | undefined, projectEndDate: string | undefined) {
-  const today = todayISO();
-  const startDate = projectStartDate && projectStartDate > today ? projectStartDate : today;
-  let dueDate = addDays(startDate, 14);
-  if (projectEndDate && projectEndDate >= startDate && dueDate > projectEndDate) {
-    dueDate = projectEndDate;
-  }
-  return { startDate, dueDate };
+function fallbackNewDates() {
+  const startDate = todayISO();
+  return { startDate, dueDate: addDays(startDate, 14) };
 }
 
-export function MilestoneFormModal({ open, onClose, milestone }: MilestoneFormModalProps) {
+export function MilestoneFormModal({ open, onClose, milestone, initialParentId }: MilestoneFormModalProps) {
   const { activeProject, addMilestone, updateMilestone } = useWorkspace();
   const toast = useToast();
   const isEditing = Boolean(milestone);
-  const [form, setForm] = useState<MilestoneFormState>(() => ({
-    title: '',
-    description: '',
-    owner: activeProject?.owner ?? '',
-    ...defaultMilestoneDates(activeProject?.startDate, activeProject?.endDate),
-    status: 'not_started',
-    progress: 0,
-    weight: 2,
-    category: '规划',
-  }));
+  const [form, setForm] = useState<MilestoneFormState>(() => {
+    const initialParent = initialParentId && activeProject?.milestones.some((item) => item.id === initialParentId)
+      ? initialParentId
+      : '';
+    const dates = activeProject
+      ? defaultNewMilestoneDates(activeProject, initialParent || undefined)
+      : fallbackNewDates();
+    return {
+      title: '',
+      description: '',
+      owner: activeProject?.owner ?? '',
+      parentId: initialParent,
+      ...dates,
+      status: 'not_started',
+      progress: 0,
+      weight: 2,
+      category: '规划',
+    };
+  });
   const [error, setError] = useState<string | null>(null);
+  const [datesTouched, setDatesTouched] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -68,12 +83,18 @@ export function MilestoneFormModal({ open, onClose, milestone }: MilestoneFormMo
         ? (resolveMilestoneRanges(activeProject).find((range) => range.milestone.id === milestone.id)?.startDate ??
           activeProject.startDate)
         : undefined;
+    const initialParent =
+      !milestone && initialParentId && activeProject?.milestones.some((item) => item.id === initialParentId)
+        ? initialParentId
+        : '';
+    setDatesTouched(Boolean(milestone));
     setForm(
       milestone
         ? {
             title: milestone.title,
             description: milestone.description,
             owner: milestone.owner,
+            parentId: milestone.parentId ?? '',
             startDate: milestone.startDate ?? resolvedStart ?? activeProject?.startDate ?? todayISO(),
             dueDate: milestone.dueDate,
             status: milestone.status,
@@ -85,17 +106,30 @@ export function MilestoneFormModal({ open, onClose, milestone }: MilestoneFormMo
             title: '',
             description: '',
             owner: activeProject?.owner ?? '',
-            ...defaultMilestoneDates(activeProject?.startDate, activeProject?.endDate),
+            parentId: initialParent,
+            ...(activeProject ? defaultNewMilestoneDates(activeProject, initialParent || undefined) : fallbackNewDates()),
             status: 'not_started',
             progress: 0,
             weight: 2,
             category: '规划',
           },
     );
-  }, [activeProject, milestone, open]);
+  }, [activeProject, initialParentId, milestone, open]);
 
   function update<K extends keyof MilestoneFormState>(key: K, value: MilestoneFormState[K]) {
     setForm((previous) => ({ ...previous, [key]: value }));
+  }
+
+  function handleParentChange(parentId: string) {
+    setForm((previous) => {
+      const next = { ...previous, parentId };
+      // Until the user edits a date, changing the parent re-applies the date
+      // defaults for the newly chosen branch.
+      if (!isEditing && !datesTouched && activeProject) {
+        return { ...next, ...defaultNewMilestoneDates(activeProject, parentId || undefined) };
+      }
+      return next;
+    });
   }
 
   function handleStatusChange(status: MilestoneStatus) {
@@ -136,12 +170,23 @@ export function MilestoneFormModal({ open, onClose, milestone }: MilestoneFormMo
       setError('节点开始日期不能晚于截止日期');
       return;
     }
+    if (
+      form.parentId &&
+      activeProject &&
+      !milestoneCanUseParent(activeProject.milestones, milestone?.id, form.parentId)
+    ) {
+      setError('不能把节点移动到自身或它的子节点之下');
+      return;
+    }
     setError(null);
     const normalized = normalizeMilestone(form.status, form.progress);
     const input: MilestoneInput = {
       title: form.title.trim(),
       description: form.description.trim(),
       owner: form.owner.trim(),
+      // Always include the key: clearing the selector must reach the store as an
+      // explicit removal instead of falling back to the node's previous parent.
+      parentId: form.parentId || undefined,
       startDate: form.startDate,
       dueDate: form.dueDate,
       status: normalized.status,
@@ -154,20 +199,40 @@ export function MilestoneFormModal({ open, onClose, milestone }: MilestoneFormMo
       toast.success('节点已更新');
     } else {
       addMilestone(input);
-      toast.success('节点已添加');
+      toast.success(form.parentId ? '子节点已添加，上级节点进度将自动汇总' : '节点已添加');
     }
     onClose();
   }
 
   const categoryOptions = Array.from(new Set([...MILESTONE_CATEGORIES, form.category].filter(Boolean)));
   const ownerOptions = activeProject ? collectOwnerOptions(activeProject) : [];
+  const treeItems = activeProject ? flattenMilestoneTree(activeProject.milestones) : [];
+  const editingItem = milestone ? treeItems.find((item) => item.milestone.id === milestone.id) : undefined;
+  const hasChildren = Boolean(editingItem?.hasChildren);
+  const descendantIdsOfEditing =
+    milestone && activeProject ? descendantIds(activeProject.milestones, milestone.id) : new Set<string>();
+  const parentOptions = treeItems.filter(
+    (item) => item.milestone.id !== milestone?.id && !descendantIdsOfEditing.has(item.milestone.id),
+  );
+  const isChildCreate = !isEditing && Boolean(form.parentId);
+  const weightHint = hasChildren
+    ? '子节点按各自权重汇总为该节点进度；权重决定该节点在所属层级的占比。'
+    : form.parentId
+      ? '同组子节点按权重汇总为父节点进度；权重越高，在父节点中的占比越大。'
+      : '权重越高，该节点对项目综合进度的影响越大。';
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={isEditing ? '编辑项目节点' : '添加项目节点'}
-      subtitle="把项目拆解成可交付、可追踪、有明确负责人的关键节点。"
+      title={isEditing ? '编辑项目节点' : isChildCreate ? '添加子节点' : '添加项目节点'}
+      subtitle={
+        isEditing
+          ? '调整节点信息、日期与归属；含子节点的节点会自动汇总进度。'
+          : isChildCreate
+            ? '把当前节点进一步拆成更细的可追踪子节点，子节点进度会自动汇总到上级。'
+            : '把项目拆解成可交付、可追踪、有明确负责人的关键节点。'
+      }
       size="lg"
       footer={
         <>
@@ -207,6 +272,27 @@ export function MilestoneFormModal({ open, onClose, milestone }: MilestoneFormMo
             placeholder="说明这个节点的交付物、验收标准或关键依赖。"
             maxLength={240}
           />
+        </label>
+
+        <label className="htw-field">
+          <span className="htw-field-label">上级节点</span>
+          <select
+            className="htw-select"
+            value={form.parentId}
+            onChange={(event) => handleParentChange(event.target.value)}
+          >
+            <option value="">无（顶层节点）</option>
+            {parentOptions.map((item) => (
+              <option key={item.milestone.id} value={item.milestone.id}>
+                {'　'.repeat(item.depth)}
+                {item.depth > 0 ? '└ ' : ''}
+                {item.milestone.title}
+              </option>
+            ))}
+          </select>
+          <span className="htw-field-hint">
+            留空为顶层节点；选择上级后，本节点将计入上级的自动汇总。
+          </span>
         </label>
 
         <div className="htw-form-grid htw-form-grid-2">
@@ -251,9 +337,15 @@ export function MilestoneFormModal({ open, onClose, milestone }: MilestoneFormMo
               type="date"
               value={form.startDate}
               max={form.dueDate}
-              onChange={(event) => update('startDate', event.target.value)}
+              onChange={(event) => {
+                setDatesTouched(true);
+                update('startDate', event.target.value);
+              }}
             />
-            <span className="htw-field-hint">当前为 {formatMonthDay(form.startDate)}</span>
+            <span className="htw-field-hint">
+              当前为 {formatMonthDay(form.startDate)}
+              {!isEditing ? ' · 新建节点默认衔接已有节点日期，可修改' : ''}
+            </span>
           </label>
           <label className="htw-field">
             <span className="htw-field-label">
@@ -264,7 +356,10 @@ export function MilestoneFormModal({ open, onClose, milestone }: MilestoneFormMo
               type="date"
               value={form.dueDate}
               min={form.startDate}
-              onChange={(event) => update('dueDate', event.target.value)}
+              onChange={(event) => {
+                setDatesTouched(true);
+                update('dueDate', event.target.value);
+              }}
             />
             <span className="htw-field-hint">当前为 {formatMonthDay(form.dueDate)}</span>
           </label>
@@ -281,13 +376,14 @@ export function MilestoneFormModal({ open, onClose, milestone }: MilestoneFormMo
                 </option>
               ))}
             </select>
-            <span className="htw-field-hint">权重越高，该节点对项目综合进度的影响越大。</span>
+            <span className="htw-field-hint">{weightHint}</span>
           </label>
           <label className="htw-field">
             <span className="htw-field-label">节点状态</span>
             <select
               className="htw-select"
               value={form.status}
+              disabled={hasChildren}
               onChange={(event) => handleStatusChange(event.target.value as MilestoneStatus)}
             >
               {Object.entries(MILESTONE_STATUS_LABELS).map(([value, label]) => (
@@ -296,6 +392,7 @@ export function MilestoneFormModal({ open, onClose, milestone }: MilestoneFormMo
                 </option>
               ))}
             </select>
+            {hasChildren ? <span className="htw-field-hint">含子节点时，状态由子节点自动汇总。</span> : null}
           </label>
         </div>
 
@@ -309,13 +406,18 @@ export function MilestoneFormModal({ open, onClose, milestone }: MilestoneFormMo
               max={100}
               step={5}
               value={form.progress}
+              disabled={hasChildren}
               aria-label="节点完成进度"
               style={{ ['--fill' as string]: `${form.progress}%` }}
               onChange={(event) => handleProgressChange(Number(event.target.value))}
             />
             <output>{form.progress}%</output>
           </div>
-          <span className="htw-field-hint">完成度达到 100% 时会自动标记为已完成。</span>
+          <span className="htw-field-hint">
+            {hasChildren
+              ? `该节点含 ${editingItem?.childCount ?? 0} 个子节点，完成度由子节点按权重自动汇总。`
+              : '完成度达到 100% 时会自动标记为已完成。'}
+          </span>
         </div>
       </form>
     </Modal>

@@ -17,6 +17,7 @@ import { EmptyState } from '../components/EmptyState';
 import { GanttChart } from '../components/GanttChart';
 import { ProgressChart } from '../components/ProgressChart';
 import { MILESTONE_STATUS_LABELS } from '../constants';
+import { leafMilestones } from '../lib/hierarchy';
 import {
   daysBetween,
   formatDateRange,
@@ -31,13 +32,12 @@ import {
   getProjectInsights,
   milestoneAttention,
   plannedProgress,
-  sortMilestones,
 } from '../lib/project';
 import { useWorkspace } from '../store/WorkspaceContext';
 import { useWorkbenchChrome } from '../workbench-context';
 import type { Milestone } from '../types';
 
-function TrackerRow({ milestone }: { milestone: Milestone }) {
+function TrackerRow({ milestone, parentTitle }: { milestone: Milestone; parentTitle?: string }) {
   const { updateMilestoneProgress } = useWorkspace();
   const [value, setValue] = useState(milestone.progress);
   const committedRef = useRef(milestone.progress);
@@ -71,6 +71,7 @@ function TrackerRow({ milestone }: { milestone: Milestone }) {
           ) : null}
         </div>
         <p className="htw-tracker-meta">
+          {parentTitle ? `上级：${parentTitle} · ` : ''}
           {milestone.owner} · 截止 {formatMonthDay(milestone.dueDate)} · 权重 {milestone.weight} · {milestone.category}
         </p>
       </div>
@@ -132,12 +133,21 @@ export function ProgressView() {
     const health = getProjectHealth(project);
     const insights = getProjectInsights(project);
     const forecast = forecastCompletion(project);
-    const sorted = sortMilestones(project.milestones);
-    const ordered = [...sorted].sort((a, b) => {
-      const doneA = a.status === 'completed' ? 1 : 0;
-      const doneB = b.status === 'completed' ? 1 : 0;
-      return doneA - doneB || a.dueDate.localeCompare(b.dueDate);
-    });
+    const titleById = new Map(project.milestones.map((milestone) => [milestone.id, milestone.title]));
+    const ordered = leafMilestones(project.milestones)
+      .map((milestone) => ({
+        milestone,
+        parentTitle: milestone.parentId ? titleById.get(milestone.parentId) : undefined,
+      }))
+      .sort((a, b) => {
+        const doneA = a.milestone.status === 'completed' ? 1 : 0;
+        const doneB = b.milestone.status === 'completed' ? 1 : 0;
+        return (
+          doneA - doneB ||
+          a.milestone.dueDate.localeCompare(b.milestone.dueDate) ||
+          a.milestone.title.localeCompare(b.milestone.title, 'zh-Hans-CN')
+        );
+      });
     const snapshots = [...project.snapshots]
       .sort((a, b) => a.date.localeCompare(b.date))
       .map((snapshot, index, all) => ({
@@ -148,14 +158,15 @@ export function ProgressView() {
       health,
       insights,
       forecast,
-      milestones: ordered,
+      trackerMilestones: ordered,
       recentSnapshots: [...snapshots].reverse().slice(0, 6),
     };
   }, [project]);
 
   if (!project || !derived) return null;
 
-  const { health, insights, forecast, milestones, recentSnapshots } = derived;
+  const { health, insights, forecast, trackerMilestones, recentSnapshots } = derived;
+  const nodeCount = project.milestones.length;
   const progress = computeProgress(project.milestones);
   const planned = plannedProgress(project);
   const gap = progress - planned;
@@ -256,8 +267,8 @@ export function ProgressView() {
             <h2>节点甘特图</h2>
             <p>
               {ganttOpen
-                ? `项目周期 ${formatDateRange(project.startDate, project.endDate)} · ${milestones.length} 个节点`
-                : `展开时间轴，查看 ${milestones.length} 个节点的起止时间、状态与完成度`}
+                ? `项目周期 ${formatDateRange(project.startDate, project.endDate)} · ${nodeCount} 个节点`
+                : `展开时间轴，查看 ${nodeCount} 个节点的起止时间、状态与完成度`}
             </p>
           </div>
           <button
@@ -273,7 +284,7 @@ export function ProgressView() {
         </div>
         <div id="progress-gantt-panel" className="htw-gantt-panel" hidden={!ganttOpen}>
           {ganttOpen ? (
-            milestones.length === 0 ? (
+            nodeCount === 0 ? (
               <EmptyState
                 icon={<Flag size={22} />}
                 title="暂无可展示的节点"
@@ -361,10 +372,10 @@ export function ProgressView() {
           <div className="htw-card-head">
             <div>
               <h2>节点进度更新</h2>
-              <p>拖动滑块或使用 − / + 微调完成度，改动会即时保存并计入项目进度</p>
+              <p>更新末级节点的完成度；含子节点的父节点会按子节点权重自动汇总</p>
             </div>
           </div>
-          {milestones.length === 0 ? (
+          {trackerMilestones.length === 0 ? (
             <EmptyState
               icon={<Flag size={22} />}
               title="还没有可追踪的节点"
@@ -377,13 +388,13 @@ export function ProgressView() {
             />
           ) : (
             <div className="htw-tracker-list">
-              {milestones.map((milestone) => (
-                <TrackerRow key={milestone.id} milestone={milestone} />
+              {trackerMilestones.map(({ milestone, parentTitle }) => (
+                <TrackerRow key={milestone.id} milestone={milestone} parentTitle={parentTitle} />
               ))}
             </div>
           )}
           <div className="htw-card-footnote">
-            节点完成度达到 100% 后会自动标记为“已完成”，并同步更新上方走势与摘要。
+            这里只直接更新末级节点；父节点按子节点权重自动汇总。完成度达到 100% 后会自动标记为“已完成”，并同步更新上方走势与摘要。
           </div>
         </section>
 

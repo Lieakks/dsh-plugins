@@ -26,7 +26,16 @@ function workspaceStats(data: WorkspaceData) {
 }
 
 export function SettingsModal({ open, onClose }: SettingsModalProps) {
-  const { data, importWorkspace, resetWorkspace } = useWorkspace();
+  const {
+    data,
+    activeProject,
+    importWorkspace,
+    resetWorkspace,
+    storageMode,
+    storageRoot,
+    storageFolders,
+    storageWarnings,
+  } = useWorkspace();
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -105,7 +114,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
       open={open}
       onClose={onClose}
       title="工作区设置"
-      subtitle="管理本地数据的备份、迁移与演示数据恢复。"
+      subtitle="查看项目文件夹位置，管理数据备份、迁移与演示数据恢复。"
       size="md"
       footer={
         <button type="button" className="htw-btn htw-btn-secondary" onClick={onClose}>
@@ -114,17 +123,46 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
       }
     >
       <div className="htw-settings-stack">
-        <div className="htw-settings-note">
+        <div className={`htw-settings-note ${storageMode === 'local' ? 'htw-is-warning' : ''}`}>
           <span className="htw-settings-note-icon">
             <HardDrive size={18} />
           </span>
           <div>
-            <strong>数据仅保存在当前浏览器</strong>
+            <strong>
+              {storageMode === 'filesystem' ? '项目数据保存在本机文件夹' : '文件存储暂不可用，当前仅保存在浏览器'}
+            </strong>
             <p>
-              所有项目、节点、风险、文档和关系均存储在本机 localStorage 中，不会上传服务器。更换设备或清理浏览器数据前，请先导出备份。
+              {storageMode === 'filesystem'
+                ? '每个项目保存为一个独立文件夹（project.json），工作区顺序与当前项目记录在 workspace.json；浏览器仍保留一份本地缓存作为兜底。'
+                : '项目文件夹暂时无法读取或保存，当前修改只写入浏览器缓存。恢复文件存储前，请先导出 JSON 备份；刷新页面可重试连接。'}
             </p>
+            {storageWarnings.length > 0 ? (
+              <p className="htw-settings-warning">
+                存储提示：{storageWarnings.join('；')}
+              </p>
+            ) : null}
           </div>
         </div>
+
+        {storageMode === 'filesystem' && storageRoot ? (
+          <div className="htw-storage-location">
+            <div>
+              <span>存储根目录</span>
+              <code>{storageRoot}</code>
+            </div>
+            {activeProject && storageFolders[activeProject.id] ? (
+              <div>
+                <span>当前项目文件夹</span>
+                <code>{storageFolders[activeProject.id]}</code>
+              </div>
+            ) : null}
+            <p>
+              文件夹名在首次保存时按「项目编号 + 名称」生成并保持稳定；移除项目时，文件夹会移入{' '}
+              <code>_archive</code> 归档目录，不会直接删除。可在插件配置的 <code>projectsRoot</code>{' '}
+              中修改根目录。
+            </p>
+          </div>
+        ) : null}
 
         <div className="htw-settings-stats">
           <div>
@@ -154,7 +192,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         <section className="htw-settings-block">
           <div className="htw-settings-block-copy">
             <h3>导出工作区</h3>
-            <p>将全部项目及其节点、风险、文档、关系导出为一个 JSON 文件，便于备份或迁移。</p>
+            <p>将全部项目及其节点、风险、文档、关系导出为一个 JSON 文件，便于备份或迁移；项目文件夹本身也会持续保存。</p>
           </div>
           <button type="button" className="htw-btn htw-btn-secondary" onClick={handleExport}>
             <Download size={16} />
@@ -165,7 +203,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         <section className="htw-settings-block">
           <div className="htw-settings-block-copy">
             <h3>导入工作区</h3>
-            <p>选择此前由项目工作台导出的 JSON 文件。导入将覆盖当前工作区的全部数据。</p>
+            <p>选择此前由项目工作台导出的 JSON 文件。导入会覆盖当前工作区的全部数据，被替换的项目文件夹会移入归档目录。</p>
           </div>
           <button type="button" className="htw-btn htw-btn-secondary" onClick={() => fileRef.current?.click()}>
             <Upload size={16} />
@@ -208,7 +246,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         <section className="htw-settings-block htw-settings-block-danger">
           <div className="htw-settings-block-copy">
             <h3>恢复演示数据</h3>
-            <p>重置为初始的两个演示项目，当前工作区中的所有修改将会丢失。</p>
+            <p>重置为初始的两个演示项目，当前工作区中的修改会从界面移除，原有项目文件夹会移入归档目录。</p>
           </div>
           <button
             type="button"
@@ -227,7 +265,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           <div className="htw-inline-confirm htw-inline-confirm-danger">
             <div>
               <strong>确认恢复演示数据？</strong>
-              <p>你当前的所有项目与记录将被替换，建议先导出备份。</p>
+              <p>当前项目会从工作台替换为演示数据，原有项目文件夹会移入归档目录。建议先导出备份。</p>
             </div>
             <div className="htw-inline-confirm-actions">
               <button type="button" className="htw-btn htw-btn-danger htw-btn-sm" onClick={handleResetConfirm}>

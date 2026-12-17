@@ -8,6 +8,7 @@ import {
   RISK_STRATEGY_LABELS,
 } from '../constants';
 import { addDays, formatMonthDay, todayISO } from '../lib/format';
+import { flattenMilestoneTree } from '../lib/hierarchy';
 import { collectOwnerOptions } from '../lib/people';
 import { riskLevelForScore } from '../lib/project';
 import { useWorkspace } from '../store/WorkspaceContext';
@@ -139,9 +140,7 @@ export function RiskFormModal({ open, onClose, risk }: RiskFormModalProps) {
   const score = form.probability * form.impact;
   const level = riskLevelForScore(score);
   const ownerOptions = activeProject ? collectOwnerOptions(activeProject) : [];
-  const milestones = activeProject
-    ? [...activeProject.milestones].sort((a, b) => a.dueDate.localeCompare(b.dueDate))
-    : [];
+  const milestoneItems = activeProject ? flattenMilestoneTree(activeProject.milestones) : [];
 
   return (
     <Modal
@@ -313,9 +312,11 @@ export function RiskFormModal({ open, onClose, risk }: RiskFormModalProps) {
               onChange={(event) => update('milestoneId', event.target.value)}
             >
               <option value="">不关联具体节点</option>
-              {milestones.map((milestone) => (
-                <option key={milestone.id} value={milestone.id}>
-                  {milestone.title}
+              {milestoneItems.map((item) => (
+                <option key={item.milestone.id} value={item.milestone.id}>
+                  {'　'.repeat(item.depth)}
+                  {item.depth > 0 ? '└ ' : ''}
+                  {item.milestone.title}
                 </option>
               ))}
             </select>

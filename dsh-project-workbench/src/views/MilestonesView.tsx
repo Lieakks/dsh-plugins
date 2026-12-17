@@ -3,9 +3,13 @@ import {
   AlertTriangle,
   CalendarDays,
   Check,
+  ChevronDown,
+  ChevronRight,
   Circle,
   CircleDot,
+  CornerDownRight,
   Flag,
+  ListPlus,
   Pencil,
   Plus,
   Search,
@@ -19,6 +23,7 @@ import { MilestoneFormModal } from '../components/MilestoneFormModal';
 import { useToast } from '../components/Toast';
 import { MILESTONE_STATUS_LABELS } from '../constants';
 import { formatMonthDay, getDeadlineInfo } from '../lib/format';
+import { descendantIds, flattenMilestoneTree } from '../lib/hierarchy';
 import { milestoneAttention } from '../lib/project';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { Milestone, MilestoneStatus } from '../types';
@@ -68,35 +73,43 @@ export function MilestonesView() {
   const toast = useToast();
   const [filter, setFilter] = useState<FilterKey>('all');
   const [query, setQuery] = useState('');
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Milestone | null>(null);
+  const [creatingParentId, setCreatingParentId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Milestone | null>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
 
-  const sorted = useMemo(
-    () => (project ? [...project.milestones].sort((a, b) => a.dueDate.localeCompare(b.dueDate)) : []),
+  const treeItems = useMemo(
+    () => (project ? flattenMilestoneTree(project.milestones) : []),
     [project],
   );
+  const titleById = useMemo(
+    () => new Map((project?.milestones ?? []).map((milestone) => [milestone.id, milestone.title])),
+    [project],
+  );
+  const filteredActive = filter !== 'all' || query.trim() !== '';
 
   const counts = useMemo(() => {
     const result: Record<FilterKey, number> = {
-      all: sorted.length,
+      all: treeItems.length,
       attention: 0,
       in_progress: 0,
       not_started: 0,
       completed: 0,
     };
-    for (const milestone of sorted) {
+    for (const item of treeItems) {
       for (const filterKey of ['attention', 'in_progress', 'not_started', 'completed'] as const) {
-        if (matchesFilter(milestone, filterKey)) result[filterKey] += 1;
+        if (matchesFilter(item.milestone, filterKey)) result[filterKey] += 1;
       }
     }
     return result;
-  }, [sorted]);
+  }, [treeItems]);
 
   const visible = useMemo(() => {
     const keyword = query.trim().toLowerCase();
-    return sorted.filter((milestone) => {
+    const matches = treeItems.filter((item) => {
+      const { milestone } = item;
       if (!matchesFilter(milestone, filter)) return false;
       if (!keyword) return true;
       return [milestone.title, milestone.description, milestone.owner, milestone.category]
@@ -104,27 +117,73 @@ export function MilestonesView() {
         .toLowerCase()
         .includes(keyword);
     });
-  }, [filter, query, sorted]);
+    // While filtering, show every match with its ancestor context rather than hiding
+    // matches under collapsed rows. With no filter, a collapsed parent hides descendants.
+    if (filteredActive) return matches;
+    const hidden = new Set<string>();
+    for (const item of treeItems) {
+      if (item.ancestorIds.some((id) => collapsed.has(id))) hidden.add(item.milestone.id);
+    }
+    return treeItems.filter((item) => !hidden.has(item.milestone.id));
+  }, [collapsed, filter, filteredActive, query, treeItems]);
 
   if (!project) return null;
 
+  const hasAny = treeItems.length > 0;
+  const deleteDescendantCount = deleteTarget
+    ? descendantIds(project.milestones, deleteTarget.id).size
+    : 0;
+
+  function toggleCollapsed(id: string) {
+    setCollapsed((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
   function openCreate() {
+    setFilter('all');
+    setQuery('');
+    setCreatingParentId(null);
+    setEditing(null);
+    setFormOpen(true);
+  }
+
+  function openCreateChild(parent: Milestone) {
+    setFilter('all');
+    setQuery('');
+    setCollapsed((previous) => {
+      if (!previous.has(parent.id)) return previous;
+      const next = new Set(previous);
+      next.delete(parent.id);
+      return next;
+    });
+    setCreatingParentId(parent.id);
     setEditing(null);
     setFormOpen(true);
   }
 
   function openEdit(milestone: Milestone) {
+    setCreatingParentId(null);
     setEditing(milestone);
     setFormOpen(true);
+  }
+
+  function closeForm() {
+    setFormOpen(false);
+    setEditing(null);
+    setCreatingParentId(null);
   }
 
   function handleDelete() {
     if (!deleteTarget) return;
     deleteMilestone(deleteTarget.id);
-    toast.success('节点已删除');
+    toast.success(
+      deleteDescendantCount > 0 ? `节点及其 ${deleteDescendantCount} 个子节点已删除` : '节点已删除',
+    );
   }
-
-  const hasAny = sorted.length > 0;
 
   return (
     <div className="htw-page htw-milestones-page">
@@ -147,7 +206,8 @@ export function MilestonesView() {
           <div className="htw-milestone-toolbar-right">
             <div className="htw-search-box">
               <Search size={16} aria-hidden="true" />
-              <input aria-label="搜索节点"
+              <input
+                aria-label="搜索节点"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="搜索节点、负责人或阶段"
@@ -169,7 +229,7 @@ export function MilestonesView() {
           <EmptyState
             icon={<Flag size={24} />}
             title="还没有项目节点"
-            description="把项目拆分成 5–8 个关键节点，设定负责人和截止日期，就能开始追踪进度。"
+            description="把项目拆分成关键节点，必要时再添加子节点，把工作拆到可以持续追踪的粒度。"
             action={
               <button type="button" className="htw-btn htw-btn-primary" onClick={openCreate}>
                 <Plus size={16} />
@@ -196,22 +256,57 @@ export function MilestonesView() {
             }
           />
         ) : (
-          <ol className="htw-milestone-timeline">
-            {visible.map((milestone) => {
+          <ol className="htw-milestone-timeline" aria-label="项目节点层级">
+            {visible.map((item) => {
+              const { milestone } = item;
               const attention = milestoneAttention(milestone);
               const deadline = getDeadlineInfo(milestone.dueDate, milestone.status === 'completed');
+              const isCollapsed = collapsed.has(milestone.id);
+              const parentTitle = milestone.parentId ? titleById.get(milestone.parentId) : undefined;
               return (
-                <li className={`htw-milestone-item htw-milestone-item-${milestone.status}`} key={milestone.id}>
+                <li
+                  key={milestone.id}
+                  className={`htw-milestone-item htw-milestone-item-${milestone.status} ${
+                    item.depth > 0 ? 'htw-milestone-child' : ''
+                  }`}
+                  style={{ ['--htw-depth' as string]: Math.min(item.depth, 4) }}
+                  aria-level={item.depth + 1}
+                >
                   <span className={`htw-milestone-marker htw-marker-${milestone.status}`} aria-hidden="true">
                     {markerIcon(milestone.status)}
                   </span>
                   <article className="htw-milestone-card">
                     <div className="htw-milestone-card-head">
                       <div className="htw-milestone-title-block">
-                        <h3>{milestone.title}</h3>
+                        <div className="htw-milestone-title-row">
+                          {!filteredActive && item.hasChildren ? (
+                            <button
+                              type="button"
+                              className="htw-icon-btn htw-tree-toggle"
+                              aria-expanded={!isCollapsed}
+                              aria-label={`${isCollapsed ? '展开' : '收起'}「${milestone.title}」的子节点`}
+                              title={isCollapsed ? '展开子节点' : '收起子节点'}
+                              onClick={() => toggleCollapsed(milestone.id)}
+                            >
+                              {isCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+                            </button>
+                          ) : (
+                            <span className="htw-tree-toggle-spacer" aria-hidden="true" />
+                          )}
+                          <h3>{milestone.title}</h3>
+                        </div>
                         <p>{milestone.description || '还没有填写节点说明。'}</p>
                       </div>
                       <div className="htw-row-actions">
+                        <button
+                          type="button"
+                          className="htw-icon-btn"
+                          aria-label={`为「${milestone.title}」添加子节点`}
+                          title="添加子节点"
+                          onClick={() => openCreateChild(milestone)}
+                        >
+                          <ListPlus size={16} />
+                        </button>
                         <button
                           type="button"
                           className="htw-icon-btn"
@@ -248,6 +343,11 @@ export function MilestonesView() {
                       <span className={`htw-badge htw-milestone-status htw-milestone-${milestone.status}`}>
                         {MILESTONE_STATUS_LABELS[milestone.status]}
                       </span>
+                      {item.hasChildren ? (
+                        <span className="htw-badge htw-tree-summary-badge">
+                          自动汇总 · {item.childCount} 个子节点
+                        </span>
+                      ) : null}
                       {milestone.status === 'delayed' && !attention.overdue ? (
                         <span className="htw-badge htw-deadline-badge htw-is-delayed">已标记延期</span>
                       ) : null}
@@ -258,6 +358,12 @@ export function MilestonesView() {
                       ) : null}
                       <span className="htw-category-tag">{milestone.category}</span>
                       <span className="htw-meta-piece htw-meta-weight">权重 {milestone.weight}</span>
+                      {filteredActive && parentTitle ? (
+                        <span className="htw-meta-piece htw-meta-parent">
+                          <CornerDownRight size={13} />
+                          上级：{parentTitle}
+                        </span>
+                      ) : null}
                     </div>
 
                     <div className="htw-milestone-progress-row">
@@ -283,14 +389,22 @@ export function MilestonesView() {
         )}
       </section>
 
-      <MilestoneFormModal open={formOpen} onClose={() => setFormOpen(false)} milestone={editing} />
+      <MilestoneFormModal
+        open={formOpen}
+        onClose={closeForm}
+        milestone={editing}
+        initialParentId={creatingParentId}
+      />
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title="删除项目节点"
         description={
           <>
-            确定要删除节点「<strong>{deleteTarget?.title}</strong>」吗？该节点的进度记录将不再计入项目综合进度，
-            关联的风险会自动解除关联。此操作无法撤销。
+            确定要删除节点「<strong>{deleteTarget?.title}</strong>」吗？
+            {deleteDescendantCount > 0
+              ? `其下 ${deleteDescendantCount} 个子节点也将一并删除，`
+              : ''}
+            该节点及其子节点的进度记录将不再计入项目综合进度，关联的风险会自动解除关联。此操作无法撤销。
           </>
         }
         confirmLabel="删除节点"

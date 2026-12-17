@@ -55,14 +55,15 @@ export function GanttChart({ project }: GanttChartProps) {
           </div>
 
           {model.rows.map((row) => {
-            const { milestone, startDate, endDate } = row;
+            const { milestone, startDate, endDate, depth, hasChildren, childCount } = row;
             const status = milestone.status;
             const period = `${formatDotDate(startDate)} 至 ${formatDotDate(endDate)}`;
             return (
               <Fragment key={milestone.id}>
                 <div
-                  className="htw-gantt-label"
-                  title={`${milestone.title}｜${period}｜${MILESTONE_STATUS_LABELS[status]}｜进度 ${milestone.progress}%${
+                  className={`htw-gantt-label${hasChildren ? ' htw-gantt-label-parent' : ''}`}
+                  style={{ '--gantt-depth': Math.min(depth, 5) } as CSSProperties}
+                  title={`${milestone.title}${hasChildren ? `（含 ${childCount} 个子节点）` : ''}｜${period}｜${MILESTONE_STATUS_LABELS[status]}｜进度 ${milestone.progress}%${
                     row.overdue ? `｜逾期 ${row.overdueDays} 天` : ''
                   }`}
                 >
@@ -82,6 +83,9 @@ export function GanttChart({ project }: GanttChartProps) {
                     <span className="htw-gantt-range">
                       {formatDotDate(startDate)} – {formatDotDate(endDate)}
                     </span>
+                    {hasChildren ? (
+                      <span className="htw-gantt-rollup">含 {childCount} 个子节点 · 自动汇总</span>
+                    ) : null}
                     {row.overdue ? (
                       <span className="htw-gantt-overdue">逾期 {row.overdueDays} 天</span>
                     ) : null}

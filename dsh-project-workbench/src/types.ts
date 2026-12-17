@@ -48,6 +48,8 @@ export interface Milestone {
   title: string;
   description: string;
   owner: string;
+  /** Parent node id for a finer-grained subnode. Missing means this node is top-level. */
+  parentId?: string;
   /** Optional for workspaces created before Gantt support; the UI derives a start date when absent. */
   startDate?: string;
   dueDate: string;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STORAGE_BACKUP_KEY, STORAGE_KEY } from '../constants';
 import { createSeedData } from '../data/seed';
-import { loadInitialWorkspaceFrom } from './WorkspaceContext';
+import { loadInitialWorkspaceFrom, removedProjectIdsBetween } from './WorkspaceContext';
 
 function memoryStorage(initial: Record<string, string> = {}, failWrites = false, failReads = false) {
   const values = new Map(Object.entries(initial));
@@ -66,5 +66,19 @@ describe('workspace bootstrap', () => {
     const loaded = loadInitialWorkspaceFrom(null);
     expect(loaded.storageStatus).toBe('error');
     expect(loaded.data.projects).toHaveLength(2);
+  });
+});
+
+
+describe('project folder removal hints', () => {
+  it('reports only projects removed by a replace or import', () => {
+    const before = createSeedData();
+    const after = {
+      ...before,
+      projects: before.projects.slice(1),
+      activeProjectId: before.projects[1]?.id ?? null,
+    };
+    expect(removedProjectIdsBetween(before, after)).toEqual([before.projects[0].id]);
+    expect(removedProjectIdsBetween(before, before)).toEqual([]);
   });
 });

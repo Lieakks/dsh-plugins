@@ -8,6 +8,7 @@ import {
   FileText,
   Flag,
   LayoutDashboard,
+  LoaderCircle,
   Pencil,
   Plus,
   Settings2,
@@ -187,7 +188,17 @@ function NoProject({ onCreate }: { onCreate: () => void }) {
 }
 
 export function WorkbenchPanel({ t }: WorkbenchPanelProps) {
-  const { activeProject, storageStatus, storageNotice, dismissStorageNotice } = useWorkspace();
+  const {
+    activeProject,
+    loading,
+    storageStatus,
+    storageMode,
+    storageWarnings,
+    storageNotice,
+    saveError,
+    dismissStorageNotice,
+    retrySave,
+  } = useWorkspace();
   const [view, setView] = useState<WorkbenchView>('overview');
   const [projectForm, setProjectForm] = useState<{ open: boolean; project: Project | null }>({
     open: false,
@@ -270,6 +281,45 @@ export function WorkbenchPanel({ t }: WorkbenchPanelProps) {
     }
   }
 
+  if (loading) {
+    return (
+      <ToastProvider>
+        <div className="htw-root">
+          <div className="htw-scroll">
+            <div className="htw-content">
+              <header className="htw-header" data-window-drag>
+                <div className="htw-header-copy">
+                  <h1>{resolveLabel(t, 'panel', '项目工作台')}</h1>
+                  <span className="htw-local-note">正在读取项目文件夹…</span>
+                </div>
+              </header>
+              <div className="htw-card htw-loading-card" role="status" aria-live="polite">
+                <span className="htw-loading-icon" aria-hidden="true">
+                  <LoaderCircle size={20} />
+                </span>
+                <div>
+                  <strong>正在读取项目数据</strong>
+                  <p>正在从项目文件夹载入项目、节点、风险与文档记录，请稍候。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </ToastProvider>
+    );
+  }
+
+  const storageNote =
+    storageStatus === 'error'
+      ? storageMode === 'filesystem'
+        ? '项目文件夹保存失败，请立即处理'
+        : '文件存储不可用，当前仅保存在浏览器'
+      : storageStatus === 'saving'
+        ? '正在保存到项目文件夹…'
+        : storageMode === 'filesystem'
+          ? '已保存到项目文件夹'
+          : '数据保存在当前浏览器';
+
   return (
     <ToastProvider>
       <WorkbenchChromeContext.Provider value={chrome}>
@@ -280,7 +330,7 @@ export function WorkbenchPanel({ t }: WorkbenchPanelProps) {
                 <div className="htw-header-copy">
                   <h1>{resolveLabel(t, 'panel', '项目工作台')}</h1>
                   <span className={`htw-local-note ${storageStatus === 'error' ? 'htw-is-error' : ''}`}>
-                    {storageStatus === 'error' ? '本地保存失败，请立即导出备份' : '数据保存在当前浏览器'}
+                    {storageNote}
                   </span>
                 </div>
                 <div className="htw-header-actions">
@@ -306,6 +356,26 @@ export function WorkbenchPanel({ t }: WorkbenchPanelProps) {
                   </button>
                 </div>
               </header>
+
+              {storageWarnings.length > 0 ? (
+                <div className="htw-storage-banner" role="status">
+                  <AlertTriangle size={16} aria-hidden="true" />
+                  <div className="htw-storage-banner-copy">
+                    <strong>项目文件夹提示</strong>
+                    <p>{storageWarnings.join('；')}</p>
+                    <p>无法读取的文件夹仍保留在项目根目录中；可在工作区设置中查看存储位置，修复后刷新页面即可重新载入。</p>
+                  </div>
+                  <div className="htw-storage-banner-actions">
+                    <button
+                      type="button"
+                      className="htw-btn htw-btn-secondary htw-btn-sm"
+                      onClick={() => setSettingsOpen(true)}
+                    >
+                      打开设置
+                    </button>
+                  </div>
+                </div>
+              ) : null}
 
               {storageNotice ? (
                 <div className="htw-storage-banner" role="alert">
@@ -340,10 +410,24 @@ export function WorkbenchPanel({ t }: WorkbenchPanelProps) {
                 <div className="htw-storage-banner htw-is-error" role="alert">
                   <AlertTriangle size={16} aria-hidden="true" />
                   <div className="htw-storage-banner-copy">
-                    <strong>本地保存失败</strong>
-                    <p>浏览器没有接受写入，当前修改在刷新页面后可能丢失。请通过右上角的设置导出备份。</p>
+                    <strong>{storageMode === 'filesystem' ? '项目文件夹保存失败' : '文件存储不可用'}</strong>
+                    <p>
+                      {saveError ??
+                        (storageMode === 'filesystem'
+                          ? '当前修改尚未写入项目文件夹，请检查存储目录权限或磁盘空间后重试。'
+                          : '当前修改仅保存在浏览器缓存，刷新页面后可能丢失；请检查 Host 插件和存储目录。')}
+                    </p>
                   </div>
                   <div className="htw-storage-banner-actions">
+                    {storageMode === 'filesystem' ? (
+                      <button
+                        type="button"
+                        className="htw-btn htw-btn-secondary htw-btn-sm"
+                        onClick={retrySave}
+                      >
+                        重试保存
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="htw-btn htw-btn-secondary htw-btn-sm"

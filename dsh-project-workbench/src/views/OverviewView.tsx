@@ -152,7 +152,9 @@ export function OverviewView() {
           </div>
           <ProgressRing value={progress} />
           <p className="htw-hero-progress-note">
-            按 {totalMilestones} 个节点权重加权
+            {counts.rootCount === totalMilestones
+              ? `按 ${totalMilestones} 个节点权重加权`
+              : `按 ${counts.rootCount} 个顶层节点权重加权（子节点自动汇总）`}
             <span className="htw-hero-progress-sep">·</span>
             较基线
             <strong className={gap >= 0 ? 'htw-is-positive' : 'htw-is-negative'}>
