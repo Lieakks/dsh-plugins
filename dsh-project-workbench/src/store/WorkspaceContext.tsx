@@ -10,8 +10,19 @@ import {
 import { STORAGE_BACKUP_KEY, STORAGE_KEY } from '../constants';
 import { createSeedData } from '../data/seed';
 import { todayISO } from '../lib/format';
-import { readLocalCacheMeta, writeLocalCacheMeta } from '../lib/local-cache';
+import {
+  readLocalCacheMeta,
+  readPendingAttachmentDeletions,
+  writeLocalCacheMeta,
+  writePendingAttachmentDeletions,
+  type PendingAttachmentDeletion,
+} from '../lib/local-cache';
 import { uid } from '../lib/id';
+import {
+  MAX_DOCUMENT_BYTES,
+  stripDocumentAttachments,
+  stripRawDocumentAttachments,
+} from '../lib/documents';
 import {
   applyMilestonePatch,
   computeProgress,
@@ -21,12 +32,15 @@ import {
   statusForProgress,
 } from '../lib/project';
 import {
+  deleteDocumentFile,
   loadWorkspaceState,
   saveWorkspaceState,
+  uploadDocumentFile,
 } from '../lib/storage';
 import { parseWorkspace, safeParseWorkspace } from '../lib/validation';
 import { parseLoadedWorkspace } from '../lib/workspace-load';
 import type {
+  DocumentAttachment,
   DocumentInput,
   Milestone,
   MilestoneInput,
@@ -56,6 +70,15 @@ export interface WorkspaceLoadOutcome {
   notice: StorageNotice | null;
 }
 
+export interface SaveDocumentOptions {
+  /** Existing document id; omit to create a new record. */
+  documentId?: string;
+  /** New original file to upload; replaces any existing attachment. */
+  file?: File | null;
+  /** Remove the existing attachment file when no new file is supplied. */
+  removeAttachment?: boolean;
+}
+
 interface WorkspaceContextValue {
   data: WorkspaceData;
   activeProject: Project | null;
@@ -81,9 +104,12 @@ interface WorkspaceContextValue {
   addRisk: (input: RiskInput) => void;
   updateRisk: (id: string, patch: Partial<RiskInput>) => void;
   deleteRisk: (id: string) => void;
-  addDocument: (input: DocumentInput) => void;
-  updateDocument: (id: string, patch: Partial<DocumentInput>) => void;
-  deleteDocument: (id: string) => void;
+  /** Create or update one document record, optionally uploading/replacing its file. */
+  saveDocument: (input: DocumentInput, options?: SaveDocumentOptions) => Promise<ProjectDocument>;
+  /** Delete a document record and, after the metadata is saved, its attachment file. */
+  deleteDocument: (id: string) => Promise<void>;
+  replaceDocumentAttachment: (documentId: string, file: File) => Promise<ProjectDocument>;
+  removeDocumentAttachment: (documentId: string) => Promise<void>;
   addStakeholder: (input: StakeholderInput) => void;
   updateStakeholder: (id: string, patch: Partial<StakeholderInput>) => void;
   deleteStakeholder: (id: string) => void;
@@ -226,6 +252,24 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
   const replaceAllVersionRef = useRef(0);
   const replaceAllAppliedRef = useRef(0);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const storageModeRef = useRef<StorageMode>('local');
+  const saveErrorRef = useRef<string | null>(null);
+  const pendingDeletionsRef = useRef<Map<string, PendingAttachmentDeletion>>(
+    new Map(
+      readPendingAttachmentDeletions(browserStorage()).map((entry) => [entry.storedName, entry]),
+    ),
+  );
+  const attachmentWarningsRef = useRef<Map<string, string>>(new Map());
+  const pendingMetadataWarningsRef = useRef<Map<string, string>>(new Map());
+
+  const commitData = (updater: WorkspaceData | ((previous: WorkspaceData) => WorkspaceData)): WorkspaceData => {
+    const previous = dataRef.current;
+    const next = typeof updater === 'function' ? updater(previous) : updater;
+    if (next === previous) return previous;
+    dataRef.current = next;
+    setData(next);
+    return next;
+  };
 
   useEffect(() => {
     mountedRef.current = true;
@@ -233,6 +277,10 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    storageModeRef.current = storageMode;
+  }, [storageMode]);
 
   // Hydrate from the Host's project folders. An empty root migrates the browser's
   // existing data (or seeds the demo workspace) and saves it on the next effect pass.
@@ -278,7 +326,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
             recoveryWarningRef.current = recoveryWarning;
             clientWarningsRef.current = loaded.warnings;
             setStorageWarnings([...state.storage.warnings, ...loaded.warnings, recoveryWarning]);
-            setData(initial.data);
+            commitData(initial.data);
             setStorageFolders(state.storage.folders);
             setStorageMode('filesystem');
             setStorageStatus('saving');
@@ -294,13 +342,16 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
           lastSavedRef.current = serializeWorkspace(parsed);
           hydratedRef.current = true;
           removedIdsRef.current.clear();
-          setData(parsed);
+          commitData(parsed);
           setStorageFolders(state.storage.folders);
           setStorageMode('filesystem');
           setStorageStatus('saved');
           setStorageNotice(null);
           setSaveError(null);
           setLoading(false);
+          // The folder workspace is authoritative here, so any journaled old
+          // attachment files can be cleaned up once we know they are unreferenced.
+          void drainPendingAttachmentDeletions();
           return;
         }
 
@@ -310,7 +361,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
         recoveryWarningRef.current = null;
         clientWarningsRef.current = [];
         setStorageWarnings(state.storage.warnings);
-        setData(initial.data);
+        commitData(initial.data);
         setStorageFolders({});
         setStorageMode('filesystem');
         setStorageStatus('saving');
@@ -384,12 +435,21 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     const snapshot = dataRef.current;
     const serialized = serializeWorkspace(snapshot);
     if (serialized === lastSavedRef.current) {
+      saveErrorRef.current = null;
       const replaceAllPending = replaceAllVersionRef.current > replaceAllAppliedRef.current;
       writeLocalCacheMeta(browserStorage(), {
         dirty: replaceAllPending,
         replaceAll: replaceAllPending,
       });
       if (mountedRef.current) setStorageStatus('saved');
+      // Retry journaled cleanups when the saved state is also the current state.
+      // Otherwise a newer change may still reference the file.
+      if (
+        pendingDeletionsRef.current.size > 0 &&
+        serializeWorkspace(dataRef.current) === lastSavedRef.current
+      ) {
+        void drainPendingAttachmentDeletions();
+      }
       return;
     }
     const removed = Array.from(removedIdsRef.current);
@@ -410,25 +470,49 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
         replaceAllAppliedRef.current = replaceAllVersion;
       }
       lastSavedRef.current = serialized;
+      saveErrorRef.current = null;
       const replaceAllPending = replaceAllVersionRef.current > replaceAllAppliedRef.current;
       writeLocalCacheMeta(browserStorage(), {
         dirty: serializeWorkspace(dataRef.current) !== lastSavedRef.current || replaceAllPending,
         replaceAll: replaceAllPending,
       });
-      if (!mountedRef.current) return;
+      const snapshotIsCurrent = serializeWorkspace(dataRef.current) === serialized;
+      if (!mountedRef.current) {
+        if (snapshotIsCurrent) {
+          pendingMetadataWarningsRef.current.clear();
+          void drainPendingAttachmentDeletions();
+        }
+        return;
+      }
       setStorageRoot(saved.storage.root);
       setStorageFolders(saved.storage.folders);
       // The recovery warning has served its purpose once a save succeeds; folder
       // warnings about unreadable files remain until the user fixes them.
       recoveryWarningRef.current = null;
-      setStorageWarnings([...new Set([...saved.storage.warnings, ...clientWarningsRef.current])]);
+      setStorageWarnings([
+        ...new Set([
+          ...saved.storage.warnings,
+          ...clientWarningsRef.current,
+          ...attachmentWarningsRef.current.values(),
+          ...pendingMetadataWarningsRef.current.values(),
+        ]),
+      ]);
       setStorageMode('filesystem');
       setSaveError(null);
-      setStorageStatus(serializeWorkspace(dataRef.current) === serialized ? 'saved' : 'saving');
+      setStorageStatus(snapshotIsCurrent ? 'saved' : 'saving');
+      // Never delete a file referenced by an older snapshot that just became the
+      // persisted project.json; wait until the snapshot containing the replacement
+      // has been written (the queued save for that snapshot will drain).
+      if (snapshotIsCurrent) {
+        clearMetadataWarnings();
+        void drainPendingAttachmentDeletions();
+      }
     } catch (error) {
+      const message = `保存项目文件夹失败：${messageOf(error)}`;
+      saveErrorRef.current = message;
       if (!mountedRef.current) return;
       setStorageStatus('error');
-      setSaveError(`保存项目文件夹失败：${messageOf(error)}`);
+      setSaveError(message);
     }
   }
 
@@ -436,8 +520,24 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     saveQueueRef.current = saveQueueRef.current.then(persistCurrent, persistCurrent);
   }
 
+  /**
+   * Force the current snapshot through the save queue and report whether it is now
+   * persisted. Attachment operations use this before uploads and before deleting
+   * replaced files, so project.json never points at a file that was never written.
+   */
+  async function flushSave(): Promise<boolean> {
+    if (!hydratedRef.current || storageModeRef.current !== 'filesystem') return false;
+    const target = serializeWorkspace(dataRef.current);
+    if (lastSavedRef.current === target && saveErrorRef.current === null) return true;
+    saveErrorRef.current = null;
+    enqueueSave();
+    await saveQueueRef.current;
+    return lastSavedRef.current === target && saveErrorRef.current === null;
+  }
+
   function retrySave(): void {
     if (storageMode !== 'filesystem' || !hydratedRef.current) return;
+    saveErrorRef.current = null;
     setSaveError(null);
     setStorageStatus('saving');
     enqueueSave();
@@ -464,33 +564,31 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     [data.activeProjectId, data.projects],
   );
 
-  function mutateActiveProject(mutator: (project: Project) => Project): void {
-    setData((previous) => {
-      if (!previous.activeProjectId) return previous;
-      const exists = previous.projects.some((project) => project.id === previous.activeProjectId);
-      if (!exists) return previous;
-      return {
-        ...previous,
-        projects: previous.projects.map((project) =>
-          project.id === previous.activeProjectId
-            ? { ...mutator(project), updatedAt: nowISO() }
-            : project,
-        ),
-      };
+  function mutateActiveProject(mutator: (project: Project) => Project): Project | null {
+    const previous = dataRef.current;
+    if (!previous.activeProjectId) return null;
+    const target = previous.projects.find((project) => project.id === previous.activeProjectId);
+    if (!target) return null;
+    const updated = { ...mutator(target), updatedAt: nowISO() };
+    commitData({
+      ...previous,
+      projects: previous.projects.map((project) =>
+        project.id === previous.activeProjectId ? updated : project,
+      ),
     });
+    return updated;
   }
 
   function setActiveProject(id: string): void {
-    setData((previous) => {
-      if (!previous.projects.some((project) => project.id === id)) return previous;
-      return { ...previous, activeProjectId: id };
-    });
+    const previous = dataRef.current;
+    if (!previous.projects.some((project) => project.id === id)) return;
+    commitData({ ...previous, activeProjectId: id });
   }
 
   function createProject(input: ProjectInput): string {
     const id = uid('p');
     const project = createProjectRecord(input, id);
-    setData((previous) => ({
+    commitData((previous) => ({
       ...previous,
       projects: [...previous.projects, project],
       activeProjectId: id,
@@ -499,7 +597,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
   }
 
   function updateProject(id: string, input: ProjectInput): void {
-    setData((previous) => ({
+    commitData((previous) => ({
       ...previous,
       projects: previous.projects.map((project) =>
         project.id === id ? { ...project, ...input, updatedAt: nowISO() } : project,
@@ -509,7 +607,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
 
   function deleteProject(id: string): void {
     removedIdsRef.current.add(id);
-    setData((previous) => {
+    commitData((previous) => {
       const remaining = previous.projects.filter((project) => project.id !== id);
       return {
         ...previous,
@@ -590,28 +688,285 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     }));
   }
 
-  function addDocument(input: DocumentInput): void {
-    const document: ProjectDocument = { ...input, id: uid('doc') };
-    mutateActiveProject((project) => ({
-      ...project,
-      documents: [...project.documents, document],
-    }));
+  function currentActiveProject(): Project | null {
+    const current = dataRef.current;
+    return current.projects.find((project) => project.id === current.activeProjectId) ?? null;
   }
 
-  function updateDocument(id: string, patch: Partial<DocumentInput>): void {
-    mutateActiveProject((project) => ({
-      ...project,
-      documents: project.documents.map((document) =>
-        document.id === id ? { ...document, ...patch } : document,
+  function persistPendingCleanup(): void {
+    writePendingAttachmentDeletions(
+      browserStorage(),
+      Array.from(pendingDeletionsRef.current.values()),
+    );
+  }
+
+  function isAttachmentReferenced(storedName: string): boolean {
+    return dataRef.current.projects.some((project) =>
+      project.documents.some((document) => document.attachment?.storedName === storedName),
+    );
+  }
+
+  function setAttachmentWarning(storedName: string, message: string): void {
+    const previous = attachmentWarningsRef.current.get(storedName);
+    attachmentWarningsRef.current.set(storedName, message);
+    if (!mountedRef.current) return;
+    setStorageWarnings((existing) => {
+      const withoutPrevious = previous ? existing.filter((warning) => warning !== previous) : existing;
+      return withoutPrevious.includes(message) ? withoutPrevious : [...withoutPrevious, message];
+    });
+  }
+
+  function clearAttachmentWarning(storedName: string): void {
+    const previous = attachmentWarningsRef.current.get(storedName);
+    if (!previous) return;
+    attachmentWarningsRef.current.delete(storedName);
+    if (!mountedRef.current) return;
+    setStorageWarnings((existing) => existing.filter((warning) => warning !== previous));
+  }
+
+  function setMetadataWarning(storedName: string, message: string): void {
+    const previous = pendingMetadataWarningsRef.current.get(storedName);
+    pendingMetadataWarningsRef.current.set(storedName, message);
+    if (!mountedRef.current) return;
+    setStorageWarnings((existing) => {
+      const withoutPrevious = previous ? existing.filter((warning) => warning !== previous) : existing;
+      return withoutPrevious.includes(message) ? withoutPrevious : [...withoutPrevious, message];
+    });
+  }
+
+  function clearMetadataWarnings(): void {
+    if (pendingMetadataWarningsRef.current.size === 0) return;
+    const messages = new Set(pendingMetadataWarningsRef.current.values());
+    pendingMetadataWarningsRef.current.clear();
+    if (!mountedRef.current) return;
+    setStorageWarnings((existing) => existing.filter((warning) => !messages.has(warning)));
+  }
+
+  function isMissingAttachmentError(error: unknown): boolean {
+    const message = messageOf(error);
+    return (
+      message.includes('找不到项目文件夹') ||
+      message.includes('附件文件不存在') ||
+      message.includes('不存在或已被删除') ||
+      message.includes('不是普通文件')
+    );
+  }
+
+  function queueAttachmentDeletion(projectId: string, storedName: string): void {
+    pendingDeletionsRef.current.set(storedName, { projectId, storedName });
+    persistPendingCleanup();
+  }
+
+  /**
+   * Delete old attachments only after the metadata snapshot that stopped
+   * referencing them has been persisted. Pending entries survive saves that fail
+   * and are retried after the next successful save (or on the next load once the
+   * folder workspace is authoritative again).
+   */
+  async function drainPendingAttachmentDeletions(): Promise<void> {
+    for (const [storedName, entry] of Array.from(pendingDeletionsRef.current.entries())) {
+      if (isAttachmentReferenced(storedName)) {
+        pendingDeletionsRef.current.delete(storedName);
+        persistPendingCleanup();
+        clearAttachmentWarning(storedName);
+        continue;
+      }
+      try {
+        await deleteDocumentFile(entry.projectId, storedName);
+        pendingDeletionsRef.current.delete(storedName);
+        persistPendingCleanup();
+        clearAttachmentWarning(storedName);
+      } catch (error) {
+        if (isMissingAttachmentError(error)) {
+          // The folder/file is already gone (or the project was archived); nothing
+          // left to clean, so do not keep retrying forever.
+          pendingDeletionsRef.current.delete(storedName);
+          persistPendingCleanup();
+          clearAttachmentWarning(storedName);
+          continue;
+        }
+        setAttachmentWarning(
+          storedName,
+          `旧附件文件清理失败（${storedName}），将在下次保存成功后重试：${messageOf(error)}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Save one document record. A new original file is uploaded before the metadata
+   * is committed; a replaced/removed old file is deleted only after the new
+   * project.json is confirmed on disk. This keeps project.json from pointing at a
+   * file that was never written and keeps old files around if persistence fails.
+   */
+  async function discardUploadedAttachment(projectId: string, storedName: string): Promise<void> {
+    // The upload completed but the project/document vanished before its metadata
+    // could be committed. Journal the deletion through the same durable path.
+    queueAttachmentDeletion(projectId, storedName);
+    await drainPendingAttachmentDeletions();
+  }
+
+  /**
+   * Save one document record. A new original file is uploaded before the metadata
+   * is committed. The document is re-read after any await, so a concurrent edit or
+   * removal is never overwritten by a stale snapshot. An old attachment is queued
+   * for deletion only after the replacement metadata reaches project.json; failed
+   * cleanup is journaled and retried after the next successful save.
+   */
+  async function persistDocument(
+    input: DocumentInput | null,
+    options: SaveDocumentOptions = {},
+  ): Promise<ProjectDocument> {
+    const project = currentActiveProject();
+    if (!project) throw new Error('当前没有选中的项目');
+    const existingId = options.documentId ?? null;
+    const initialDocument = existingId
+      ? (project.documents.find((document) => document.id === existingId) ?? null)
+      : null;
+    if (existingId && !initialDocument) throw new Error('文档记录不存在或已被删除');
+    if (!existingId && !input) throw new Error('缺少文档信息');
+
+    const documentId = existingId ?? uid('doc');
+    const file = options.file ?? null;
+    let uploaded: DocumentAttachment | null = null;
+    if (file) {
+      if (file.size === 0) throw new Error('不能上传空文件');
+      if (file.size > MAX_DOCUMENT_BYTES) {
+        throw new Error(`附件超过 ${Math.round(MAX_DOCUMENT_BYTES / (1024 * 1024))} MB 限制`);
+      }
+      if (storageModeRef.current !== 'filesystem') {
+        throw new Error('文件存储暂不可用，无法上传附件；可先保存文档登记信息');
+      }
+      // A freshly created project may not have a folder until its first save.
+      if (!(await flushSave())) {
+        throw new Error(saveErrorRef.current ?? '当前工作区尚未保存到项目文件夹，无法上传附件');
+      }
+      uploaded = await uploadDocumentFile(project.id, documentId, file);
+    }
+
+    // Re-read after the upload: an edit or delete may have happened while it ran.
+    const current = dataRef.current;
+    const liveProject = current.projects.find((candidate) => candidate.id === project.id);
+    if (!liveProject) {
+      if (uploaded) await discardUploadedAttachment(project.id, uploaded.storedName);
+      throw new Error('项目已不存在，无法保存文档');
+    }
+    let liveDocument: ProjectDocument | null = null;
+    if (existingId) {
+      liveDocument = liveProject.documents.find((document) => document.id === existingId) ?? null;
+      if (!liveDocument) {
+        if (uploaded) await discardUploadedAttachment(project.id, uploaded.storedName);
+        throw new Error('文档记录已被删除，附件未保存');
+      }
+    }
+
+    const removeAttachment = options.removeAttachment === true && !file;
+    if (removeAttachment && liveDocument?.attachment && storageModeRef.current !== 'filesystem') {
+      throw new Error('文件存储暂不可用，无法移除附件文件；请在恢复文件存储后重试');
+    }
+
+    const nextDocument: ProjectDocument = liveDocument
+      ? { ...liveDocument }
+      : { id: documentId, ...(input as DocumentInput) };
+    if (input) Object.assign(nextDocument, input);
+    if (uploaded) nextDocument.attachment = uploaded;
+    else if (removeAttachment) delete nextDocument.attachment;
+
+    const documents = liveDocument
+      ? liveProject.documents.map((document) =>
+          document.id === liveDocument.id ? nextDocument : document,
+        )
+      : [...liveProject.documents, nextDocument];
+    commitData({
+      ...current,
+      projects: current.projects.map((candidate) =>
+        candidate.id === liveProject.id
+          ? { ...candidate, documents, updatedAt: nowISO() }
+          : candidate,
       ),
-    }));
+    });
+
+    const previousAttachment = liveDocument?.attachment;
+    const replacementHappened = Boolean(file || removeAttachment);
+    if (
+      replacementHappened &&
+      previousAttachment &&
+      previousAttachment.storedName !== nextDocument.attachment?.storedName
+    ) {
+      queueAttachmentDeletion(liveProject.id, previousAttachment.storedName);
+    }
+
+    if (replacementHappened) {
+      const persisted = await flushSave();
+      if (persisted) {
+        await drainPendingAttachmentDeletions();
+      } else {
+        if (previousAttachment) {
+          setAttachmentWarning(
+            previousAttachment.storedName,
+            `旧附件文件待清理（${previousAttachment.storedName}）：保存成功后会自动删除`,
+          );
+        }
+        if (uploaded) {
+          setMetadataWarning(
+            uploaded.storedName,
+            `附件元数据尚未写入项目文件夹（${uploaded.storedName}）：保存成功后会自动完成`,
+          );
+        }
+      }
+    }
+    return nextDocument;
   }
 
-  function deleteDocument(id: string): void {
-    mutateActiveProject((project) => ({
-      ...project,
-      documents: project.documents.filter((document) => document.id !== id),
-    }));
+  async function replaceDocumentAttachment(documentId: string, file: File): Promise<ProjectDocument> {
+    const project = currentActiveProject();
+    const existing = project?.documents.find((document) => document.id === documentId);
+    if (!project || !existing) throw new Error('文档记录不存在或已被删除');
+    return persistDocument(null, { documentId, file });
+  }
+
+  async function removeDocumentAttachment(documentId: string): Promise<void> {
+    const project = currentActiveProject();
+    const existing = project?.documents.find((document) => document.id === documentId);
+    if (!project || !existing?.attachment) return;
+    if (storageModeRef.current !== 'filesystem') {
+      throw new Error('文件存储暂不可用，无法移除附件文件；请在恢复文件存储后重试');
+    }
+    await persistDocument(null, { documentId, removeAttachment: true });
+  }
+
+  async function deleteDocument(id: string): Promise<void> {
+    const project = currentActiveProject();
+    const existing = project?.documents.find((document) => document.id === id);
+    if (!project || !existing) return;
+    if (existing.attachment && storageModeRef.current !== 'filesystem') {
+      throw new Error('文件存储暂不可用，无法删除这条文档的附件文件；请在恢复文件存储后再删除');
+    }
+    const current = dataRef.current;
+    commitData({
+      ...current,
+      projects: current.projects.map((candidate) =>
+        candidate.id === project.id
+          ? {
+              ...candidate,
+              documents: candidate.documents.filter((document) => document.id !== id),
+              updatedAt: nowISO(),
+            }
+          : candidate,
+      ),
+    });
+    if (existing.attachment) {
+      queueAttachmentDeletion(project.id, existing.attachment.storedName);
+      const persisted = await flushSave();
+      if (persisted) {
+        await drainPendingAttachmentDeletions();
+      } else {
+        setAttachmentWarning(
+          existing.attachment.storedName,
+          `旧附件文件待清理（${existing.attachment.storedName}）：保存成功后会自动删除`,
+        );
+      }
+    }
   }
 
   function addStakeholder(input: StakeholderInput): void {
@@ -656,13 +1011,18 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
   }
 
   function importWorkspace(value: unknown): void {
-    const parsed = parseWorkspace(value);
+    // JSON exports contain metadata only; attachments stay in the archived project
+    // folder. Drop stale attachment references so imported records do not claim
+    // files that are absent from the new folders.
+    const { workspace: parsed } = stripDocumentAttachments(
+      parseWorkspace(stripRawDocumentAttachments(value)),
+    );
     for (const id of removedProjectIdsBetween(dataRef.current, parsed)) {
       removedIdsRef.current.add(id);
     }
     clientWarningsRef.current = [];
     noteFullReplacement(parsed);
-    setData(parsed);
+    commitData(parsed);
   }
 
   function resetWorkspace(): void {
@@ -672,7 +1032,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     }
     clientWarningsRef.current = [];
     noteFullReplacement(seed);
-    setData(seed);
+    commitData(seed);
   }
 
   const value: WorkspaceContextValue = {
@@ -699,9 +1059,10 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     addRisk,
     updateRisk,
     deleteRisk,
-    addDocument,
-    updateDocument,
+    saveDocument: persistDocument,
     deleteDocument,
+    replaceDocumentAttachment,
+    removeDocumentAttachment,
     addStakeholder,
     updateStakeholder,
     deleteStakeholder,

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { apply } from '../index.js';
+import { MAX_DOCUMENT_BYTES } from './storage.js';
 
 const roots: string[] = [];
 const ownerPeer = { principal: { kind: 'owner' } };
@@ -14,12 +15,17 @@ function fakeResponse() {
     statusCode: 200,
     headers,
     body: '',
+    rawBody: Buffer.alloc(0),
     headersSent: false,
     setHeader(name: string, value: string) {
       headers[name.toLowerCase()] = String(value);
     },
     end(chunk?: string | Buffer) {
-      if (chunk !== undefined) this.body += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+      if (chunk !== undefined) {
+        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+        this.rawBody = Buffer.concat([this.rawBody, buffer]);
+        this.body += buffer.toString('utf8');
+      }
       this.headersSent = true;
     },
     json() {
@@ -28,15 +34,21 @@ function fakeResponse() {
   };
 }
 
-function fakeRequest(method: string, body = '', extraHeaders: Record<string, string> = {}) {
-  const req = Readable.from(body === '' ? [] : [Buffer.from(body)]) as unknown as Readable & {
+function fakeRequest(
+  method: string,
+  body: string | Buffer = '',
+  extraHeaders: Record<string, string> = {},
+  url = '/project-workbench/state',
+) {
+  const buffer = typeof body === 'string' ? (body === '' ? null : Buffer.from(body)) : body;
+  const req = Readable.from(buffer === null ? [] : [buffer]) as unknown as Readable & {
     method: string;
     url: string;
     headers: Record<string, string>;
   };
   req.method = method;
-  req.url = '/project-workbench/state';
-  req.headers = { ...(body !== '' ? { 'content-type': 'application/json' } : {}), ...extraHeaders };
+  req.url = url;
+  req.headers = { ...(buffer !== null ? { 'content-type': 'application/json' } : {}), ...extraHeaders };
   return req;
 }
 
@@ -61,12 +73,13 @@ async function invoke(
   routes: Awaited<ReturnType<typeof buildRoutes>>,
   path: string,
   method: string,
-  body = '',
+  body: string | Buffer = '',
   peer: unknown = ownerPeer,
   headers: Record<string, string> = {},
+  url = path,
 ) {
   const res = fakeResponse();
-  await routes.get(path)!.handler(fakeRequest(method, body, headers), res, peer);
+  await routes.get(path)!.handler(fakeRequest(method, body, headers, url), res, peer);
   return res;
 }
 
@@ -109,7 +122,11 @@ describe('project-workbench Host routes', () => {
   it('registers state and save routes and refuses non-owner peers', async () => {
     const root = await makeRoot();
     const routes = await buildRoutes(root);
-    expect([...routes.keys()].sort()).toEqual(['/project-workbench/save', '/project-workbench/state']);
+    expect([...routes.keys()].sort()).toEqual([
+      '/project-workbench/document',
+      '/project-workbench/save',
+      '/project-workbench/state',
+    ]);
     for (const peer of [null, { principal: { kind: 'anonymous' } }]) {
       const denied = await invoke(routes, '/project-workbench/state', 'GET', '', peer);
       expect(denied.statusCode).toBe(403);
@@ -121,6 +138,36 @@ describe('project-workbench Host routes', () => {
         peer,
       );
       expect(deniedSave.statusCode).toBe(403);
+      const deniedDocument = await invoke(
+        routes,
+        '/project-workbench/document',
+        'GET',
+        '',
+        peer,
+        {},
+        '/project-workbench/document?projectId=p-1&storedName=doc.pdf',
+      );
+      expect(deniedDocument.statusCode).toBe(403);
+      const deniedUpload = await invoke(
+        routes,
+        '/project-workbench/document',
+        'POST',
+        Buffer.from('x'),
+        peer,
+        { 'content-type': 'application/octet-stream' },
+        '/project-workbench/document?projectId=p-1&documentId=doc-1&name=x.txt',
+      );
+      expect(deniedUpload.statusCode).toBe(403);
+      const deniedDelete = await invoke(
+        routes,
+        '/project-workbench/document',
+        'DELETE',
+        '',
+        peer,
+        {},
+        '/project-workbench/document?projectId=p-1&storedName=doc.pdf',
+      );
+      expect(deniedDelete.statusCode).toBe(403);
     }
   });
 
@@ -197,5 +244,129 @@ describe('project-workbench Host routes', () => {
     );
     expect(invalid.statusCode).toBe(400);
     expect(invalid.json().message).toMatch(/项目列表/);
+  });
+
+  it('uploads, downloads, and deletes document attachments through the document route', async () => {
+    const root = await makeRoot();
+    const routes = await buildRoutes(root);
+    const data = makeWorkspace([project('p-1', '项目一')], 'p-1');
+    const saved = await invoke(routes, '/project-workbench/save', 'POST', JSON.stringify({ data }));
+    expect(saved.statusCode).toBe(200);
+
+    const bytes = Buffer.from('%PDF-1.4 attachment via route');
+    const uploadUrl = `/project-workbench/document?projectId=p-1&documentId=doc_route&name=${encodeURIComponent('规范文件.pdf')}`;
+    const uploaded = await invoke(
+      routes,
+      '/project-workbench/document',
+      'POST',
+      bytes,
+      ownerPeer,
+      { 'content-type': 'application/octet-stream' },
+      uploadUrl,
+    );
+    expect(uploaded.statusCode).toBe(200);
+    const attachment = uploaded.json().attachment;
+    expect(attachment).toMatchObject({
+      fileName: '规范文件.pdf',
+      mimeType: 'application/pdf',
+      size: bytes.length,
+    });
+    expect(await readFile(join(root, 'HT 项目一', 'documents', attachment.storedName))).toEqual(bytes);
+
+    const downloadUrl = `/project-workbench/document?projectId=p-1&storedName=${encodeURIComponent(attachment.storedName)}`;
+    const downloaded = await invoke(routes, '/project-workbench/document', 'GET', '', ownerPeer, {}, downloadUrl);
+    expect(downloaded.statusCode).toBe(200);
+    expect(downloaded.headers['content-type']).toBe('application/pdf');
+    expect(downloaded.headers['content-disposition']).toContain('attachment');
+    expect(downloaded.rawBody).toEqual(bytes);
+
+    const inlinePreview = await invoke(
+      routes,
+      '/project-workbench/document',
+      'GET',
+      '',
+      ownerPeer,
+      {},
+      `${downloadUrl}&inline=1`,
+    );
+    expect(inlinePreview.statusCode).toBe(200);
+    expect(inlinePreview.headers['content-disposition']).toContain('inline');
+    expect(inlinePreview.rawBody).toEqual(bytes);
+
+    const removed = await invoke(routes, '/project-workbench/document', 'DELETE', '', ownerPeer, {}, downloadUrl);
+    expect(removed.statusCode).toBe(200);
+    expect(removed.json()).toMatchObject({ ok: true, deleted: true });
+    const afterDelete = await invoke(routes, '/project-workbench/document', 'GET', '', ownerPeer, {}, downloadUrl);
+    expect(afterDelete.statusCode).toBe(404);
+    expect(afterDelete.json().message).toMatch(/不存在/);
+
+    const htmlBytes = Buffer.from('<script>alert(1)</script>');
+    const htmlUpload = await invoke(
+      routes,
+      '/project-workbench/document',
+      'POST',
+      htmlBytes,
+      ownerPeer,
+      { 'content-type': 'application/octet-stream' },
+      `/project-workbench/document?projectId=p-1&documentId=doc_html&name=${encodeURIComponent('evil.html')}`,
+    );
+    expect(htmlUpload.statusCode).toBe(200);
+    const htmlName = htmlUpload.json().attachment.storedName;
+    const htmlInline = await invoke(
+      routes,
+      '/project-workbench/document',
+      'GET',
+      '',
+      ownerPeer,
+      {},
+      `/project-workbench/document?projectId=p-1&storedName=${encodeURIComponent(htmlName)}&inline=1`,
+    );
+    expect(htmlInline.statusCode).toBe(200);
+    expect(htmlInline.headers['content-type']).toContain('text/html');
+    expect(htmlInline.headers['content-disposition']).toContain('attachment');
+    const htmlDelete = await invoke(
+      routes,
+      '/project-workbench/document',
+      'DELETE',
+      '',
+      ownerPeer,
+      {},
+      `/project-workbench/document?projectId=p-1&storedName=${encodeURIComponent(htmlName)}`,
+    );
+    expect(htmlDelete.statusCode).toBe(200);
+
+    const wrongType = await invoke(
+      routes,
+      '/project-workbench/document',
+      'POST',
+      bytes,
+      ownerPeer,
+      { 'content-type': 'application/json' },
+      uploadUrl,
+    );
+    expect(wrongType.statusCode).toBe(415);
+    const wrongMethod = await invoke(
+      routes,
+      '/project-workbench/document',
+      'PUT',
+      '',
+      ownerPeer,
+      {},
+      downloadUrl,
+    );
+    expect(wrongMethod.statusCode).toBe(405);
+    expect(wrongMethod.headers.allow).toBe('GET, POST, DELETE');
+
+    const oversized = await invoke(
+      routes,
+      '/project-workbench/document',
+      'POST',
+      Buffer.alloc(MAX_DOCUMENT_BYTES + 1),
+      ownerPeer,
+      { 'content-type': 'application/octet-stream' },
+      uploadUrl,
+    );
+    expect(oversized.statusCode).toBe(413);
+    expect(oversized.json().message).toMatch(/大小限制/);
   });
 });

@@ -150,3 +150,5 @@ export const STORAGE_KEY = 'hengtu.workspace.v1';
 export const STORAGE_BACKUP_KEY = 'hengtu.workspace.v1.unreadable';
 /** Small marker that says the browser cache may contain edits not confirmed in the project folders. */
 export const STORAGE_META_KEY = 'hengtu.workspace.v1.meta';
+/** Journal of old attachment files that should be deleted after their replacement metadata is saved. */
+export const STORAGE_CLEANUP_KEY = 'hengtu.workspace.v1.cleanup';

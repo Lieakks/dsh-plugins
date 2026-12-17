@@ -77,6 +77,18 @@ export interface Risk {
   updatedAt: string;
 }
 
+export interface DocumentAttachment {
+  /** Original file name shown in the workbench. */
+  fileName: string;
+  /** Path-safe name inside <project folder>/documents/. */
+  storedName: string;
+  mimeType: string;
+  /** Byte size of the stored file. */
+  size: number;
+  /** ISO timestamp of the upload or replacement. */
+  uploadedAt: string;
+}
+
 export interface ProjectDocument {
   id: string;
   title: string;
@@ -88,6 +100,8 @@ export interface ProjectDocument {
   updatedAt: string;
   url: string;
   tags: string[];
+  /** Original document file stored in the project folder; absent for link-only records. */
+  attachment?: DocumentAttachment;
 }
 
 export interface Stakeholder {
@@ -138,7 +152,7 @@ export interface WorkspaceData {
 
 export type MilestoneInput = Omit<Milestone, 'id' | 'updatedAt'>;
 export type RiskInput = Omit<Risk, 'id' | 'createdAt' | 'updatedAt'>;
-export type DocumentInput = Omit<ProjectDocument, 'id'>;
+export type DocumentInput = Omit<ProjectDocument, 'id' | 'attachment'>;
 export type StakeholderInput = Omit<Stakeholder, 'id' | 'updatedAt'>;
 export type ProjectInput = Pick<
   Project,

@@ -10,14 +10,18 @@
  * atomically, keeps existing project folders stable, and archives only projects
  * the client explicitly removed. Unknown folders are never deleted.
  */
+import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, parse, resolve } from 'node:path';
 
 export const WORKSPACE_FILE = 'workspace.json';
 export const PROJECT_FILE = 'project.json';
 export const ARCHIVE_DIR = '_archive';
+export const DOCUMENTS_DIR = 'documents';
 export const WORKSPACE_FORMAT = 1;
+export const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
+export const STORED_DOCUMENT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /** Project ids appear in folder-name fallbacks and must stay a single safe segment. */
 export const PROJECT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -38,17 +42,24 @@ function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function codedError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
 /** Whether a project id is safe to embed in a folder name and usable in a URL path. */
 export function isValidProjectId(value) {
   return typeof value === 'string' && PROJECT_ID_PATTERN.test(value);
 }
 
 /** Only ASCII id fragments ever enter generated folder names. */
-function safeIdFragment(value) {
-  const text = String(value ?? '')
-    .replace(/[^A-Za-z0-9_-]/g, '')
-    .replace(/^[^A-Za-z0-9]+/, '');
-  return text.slice(-8) || 'project';
+function safeIdFragment(value, fallback = 'project') {
+  const text = String(value ?? '').replace(/[^A-Za-z0-9_-]/g, '');
+  // Sanitize again after taking the tail: an id such as "d--------" would
+  // otherwise yield a fragment made only of dashes.
+  const tail = text.slice(-8).replace(/^[^A-Za-z0-9]+/, '');
+  return tail || fallback;
 }
 
 /** Truncate to a UTF-8 byte budget without splitting a code point. */
@@ -81,6 +92,230 @@ function resolveProjectFolder(root, folderName) {
     throw new Error(`项目文件夹超出存储根目录：${folderName}`);
   }
   return folderPath;
+}
+
+const MIME_BY_EXTENSION = new Map([
+  ['pdf', 'application/pdf'],
+  ['png', 'image/png'],
+  ['jpg', 'image/jpeg'],
+  ['jpeg', 'image/jpeg'],
+  ['gif', 'image/gif'],
+  ['webp', 'image/webp'],
+  ['bmp', 'image/bmp'],
+  ['avif', 'image/avif'],
+  ['svg', 'image/svg+xml'],
+  ['txt', 'text/plain'],
+  ['md', 'text/markdown'],
+  ['markdown', 'text/markdown'],
+  ['csv', 'text/csv'],
+  ['json', 'application/json'],
+  ['xml', 'application/xml'],
+  ['yaml', 'application/yaml'],
+  ['yml', 'application/yaml'],
+  ['log', 'text/plain'],
+  ['html', 'text/html'],
+  ['htm', 'text/html'],
+  ['css', 'text/css'],
+  ['js', 'text/javascript'],
+  ['ts', 'text/plain'],
+  ['doc', 'application/msword'],
+  ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  ['xls', 'application/vnd.ms-excel'],
+  ['xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+  ['ppt', 'application/vnd.ms-powerpoint'],
+  ['pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+  ['zip', 'application/zip'],
+  ['rar', 'application/vnd.rar'],
+  ['7z', 'application/x-7z-compressed'],
+  ['tar', 'application/x-tar'],
+  ['gz', 'application/gzip'],
+]);
+
+/** Keep human-facing attachment names readable while removing path/control hazards. */
+export function sanitizeAttachmentName(value) {
+  let name = typeof value === 'string' ? value.normalize('NFC') : '';
+  name = name.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[\\/]/g, '_').trim();
+  name = name.replace(/^\.+/, '').trim();
+  if (!name) name = 'document';
+  const extension = extname(name);
+  const characters = Array.from(name);
+  if (characters.length > 180) {
+    const stem = extension ? name.slice(0, name.length - extension.length) : name;
+    const keep = Math.max(1, 180 - Array.from(extension).length);
+    name = `${Array.from(stem).slice(0, keep).join('')}${extension}`;
+  }
+  return name || 'document';
+}
+
+function safeExtension(fileName) {
+  const extension = extname(fileName).toLowerCase();
+  return /^\.[a-z0-9]{1,10}$/.test(extension) ? extension : '';
+}
+
+export function mimeTypeForFileName(fileName) {
+  return MIME_BY_EXTENSION.get(safeExtension(fileName).slice(1)) ?? 'application/octet-stream';
+}
+
+function validateStoredDocumentName(storedName) {
+  if (typeof storedName !== 'string' || !STORED_DOCUMENT_PATTERN.test(storedName)) {
+    throw codedError('INVALID_DOCUMENT_NAME', '附件文件名无效');
+  }
+  return storedName;
+}
+
+/** Locate a project folder by project id through the same scan used for reads. */
+async function findProjectFolder(root, projectId) {
+  if (!isValidProjectId(projectId)) {
+    throw codedError('INVALID_PROJECT_ID', '项目 id 格式不正确');
+  }
+  const scan = await scanRoot(root);
+  const entry = scan.entries.find((candidate) => candidate.project.id === projectId);
+  if (!entry) {
+    throw codedError('PROJECT_NOT_FOUND', '找不到项目文件夹，请等待项目保存后重试');
+  }
+  const folderPath = resolveProjectFolder(root, entry.folder);
+  const info = await lstat(folderPath);
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw codedError('PROJECT_NOT_FOUND', '项目文件夹不可用或不是普通文件夹');
+  }
+  return folderPath;
+}
+
+async function documentsDirectory(projectFolder, { create }) {
+  try {
+    const directory = resolveProjectFolder(projectFolder, DOCUMENTS_DIR);
+    if (create) {
+      await mkdir(directory, { recursive: true });
+    }
+    const info = await lstat(directory);
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      throw codedError('DOCUMENTS_DIR_UNSAFE', '附件目录不是普通文件夹');
+    }
+    return directory;
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      throw codedError('DOCUMENTS_DIR_MISSING', '附件目录不存在');
+    }
+    throw error;
+  }
+}
+
+async function atomicWriteBytes(filePath, bytes) {
+  const tempPath = join(
+    dirname(filePath),
+    `.${basename(filePath)}.${process.pid}.${++tempCounter}.tmp`,
+  );
+  try {
+    await writeFile(tempPath, bytes, { flag: 'wx' });
+    await rename(tempPath, filePath);
+  } catch (error) {
+    await rm(tempPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * Store one uploaded document inside <project folder>/documents/. The stored name
+ * is generated from safe ASCII fragments, so the original file name never becomes
+ * a path segment. Returns the metadata recorded in project.json.
+ */
+export async function saveDocumentAttachment(root, input) {
+  const projectId = input?.projectId;
+  if (!isValidProjectId(projectId)) {
+    throw codedError('INVALID_PROJECT_ID', '项目 id 格式不正确');
+  }
+  const documentId = typeof input?.documentId === 'string' ? input.documentId : '';
+  if (!documentId) throw codedError('INVALID_DOCUMENT_ID', '缺少文档 id');
+  const bytes = input?.bytes;
+  if (!Buffer.isBuffer(bytes)) throw codedError('INVALID_DOCUMENT_BODY', '附件内容格式不正确');
+  if (bytes.length === 0) throw codedError('DOCUMENT_EMPTY', '不能上传空文件');
+  if (bytes.length > MAX_DOCUMENT_BYTES) {
+    throw codedError(
+      'DOCUMENT_TOO_LARGE',
+      `附件超过 ${Math.round(MAX_DOCUMENT_BYTES / (1024 * 1024))} MB 限制`,
+    );
+  }
+  const fileName = sanitizeAttachmentName(input?.fileName);
+  const projectFolder = await findProjectFolder(root, projectId);
+  const documentsDir = await documentsDirectory(projectFolder, { create: true });
+  const extension = safeExtension(fileName);
+  const fragment = safeIdFragment(documentId, 'document');
+  let storedName = '';
+  let targetPath = '';
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    storedName = `${fragment}-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}${extension}`;
+    if (!STORED_DOCUMENT_PATTERN.test(storedName)) {
+      throw codedError('DOCUMENT_NAME_INVALID', '无法生成安全的附件文件名');
+    }
+    targetPath = resolveProjectFolder(documentsDir, storedName);
+    if (!(await pathExists(targetPath))) break;
+    if (attempt === 4) throw codedError('DOCUMENT_NAME_COLLISION', '无法生成唯一的附件文件名');
+  }
+  await atomicWriteBytes(targetPath, bytes);
+  return {
+    fileName,
+    storedName,
+    mimeType: mimeTypeForFileName(fileName),
+    size: bytes.length,
+    uploadedAt: new Date().toISOString(),
+  };
+}
+
+/** Read one stored attachment. Symlinks and non-regular files are never followed. */
+export async function readDocumentAttachment(root, input) {
+  const projectId = input?.projectId;
+  if (!isValidProjectId(projectId)) {
+    throw codedError('INVALID_PROJECT_ID', '项目 id 格式不正确');
+  }
+  const storedName = validateStoredDocumentName(input?.storedName);
+  const projectFolder = await findProjectFolder(root, projectId);
+  let documentsDir;
+  try {
+    documentsDir = await documentsDirectory(projectFolder, { create: false });
+  } catch (error) {
+    if (error?.code === 'DOCUMENTS_DIR_MISSING') {
+      throw codedError('DOCUMENT_NOT_FOUND', '附件文件不存在或已被删除');
+    }
+    throw error;
+  }
+  const filePath = resolveProjectFolder(documentsDir, storedName);
+  const info = await lstat(filePath).catch((error) => {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (info === null || info.isSymbolicLink() || !info.isFile()) {
+    throw codedError('DOCUMENT_NOT_FOUND', '附件文件不存在或已被删除');
+  }
+  const bytes = await readFile(filePath);
+  return { bytes, mimeType: mimeTypeForFileName(storedName), size: bytes.length };
+}
+
+/** Remove one stored attachment. Missing projects/files are reported separately. */
+export async function deleteDocumentAttachment(root, input) {
+  const projectId = input?.projectId;
+  if (!isValidProjectId(projectId)) {
+    throw codedError('INVALID_PROJECT_ID', '项目 id 格式不正确');
+  }
+  const storedName = validateStoredDocumentName(input?.storedName);
+  const projectFolder = await findProjectFolder(root, projectId);
+  let documentsDir;
+  try {
+    documentsDir = await documentsDirectory(projectFolder, { create: false });
+  } catch (error) {
+    if (error?.code === 'DOCUMENTS_DIR_MISSING') return { deleted: false };
+    throw error;
+  }
+  const filePath = resolveProjectFolder(documentsDir, storedName);
+  const info = await lstat(filePath).catch((error) => {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (info === null) return { deleted: false };
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw codedError('DOCUMENT_NOT_FOUND', '附件不存在或不是普通文件');
+  }
+  await rm(filePath, { force: true });
+  return { deleted: true };
 }
 
 /** Resolve the Harness data home the same way DSH does: $DSH_HOME, else ~/.dsh. */

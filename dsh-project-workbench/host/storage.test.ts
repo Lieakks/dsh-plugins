@@ -4,12 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   ARCHIVE_DIR,
+  DOCUMENTS_DIR,
+  MAX_DOCUMENT_BYTES,
   PROJECT_FILE,
   WORKSPACE_FILE,
+  deleteDocumentAttachment,
   projectFolderBaseName,
+  readDocumentAttachment,
   readWorkspace,
   resolveProjectsRoot,
+  sanitizeAttachmentName,
   sanitizeFolderName,
+  saveDocumentAttachment,
   writeWorkspace,
 } from './storage.js';
 
@@ -318,5 +324,168 @@ describe('folder persistence', () => {
     expect(loaded.initialized).toBe(true);
     expect(loaded.workspace?.projects).toEqual([]);
     expect(loaded.workspace?.activeProjectId).toBeNull();
+  });
+});
+
+
+describe('document attachments', () => {
+  it('stores, reads, and deletes an attachment inside the project documents directory', async () => {
+    const root = await makeRoot();
+    const savedWorkspace = await writeWorkspace(root, {
+      data: workspace([makeProject('p-1', '项目一', 'HT-1')], 'p-1'),
+    });
+    const folder = savedWorkspace.storage.folders['p-1'];
+    const bytes = Buffer.from('%PDF-1.4 test attachment');
+    const attachment = await saveDocumentAttachment(root, {
+      projectId: 'p-1',
+      documentId: 'doc_abc123',
+      fileName: '需求规格说明书.pdf',
+      bytes,
+    });
+    expect(attachment.fileName).toBe('需求规格说明书.pdf');
+    expect(attachment.mimeType).toBe('application/pdf');
+    expect(attachment.size).toBe(bytes.length);
+    expect(attachment.storedName).toMatch(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/);
+    expect(attachment.storedName).toMatch(/\.pdf$/);
+    const filePath = join(root, folder, DOCUMENTS_DIR, attachment.storedName);
+    expect(await readFile(filePath)).toEqual(bytes);
+    expect(await readdir(join(root, folder, DOCUMENTS_DIR))).toContain(attachment.storedName);
+
+    const read = await readDocumentAttachment(root, {
+      projectId: 'p-1',
+      storedName: attachment.storedName,
+    });
+    expect(read.bytes).toEqual(bytes);
+    expect(read.mimeType).toBe('application/pdf');
+
+    expect(await deleteDocumentAttachment(root, { projectId: 'p-1', storedName: attachment.storedName })).toEqual({
+      deleted: true,
+    });
+    expect(await readdir(join(root, folder, DOCUMENTS_DIR))).not.toContain(attachment.storedName);
+    expect(await deleteDocumentAttachment(root, { projectId: 'p-1', storedName: attachment.storedName })).toEqual({
+      deleted: false,
+    });
+  });
+
+  it('sanitizes display names and never turns them into paths', async () => {
+    const root = await makeRoot();
+    await writeWorkspace(root, { data: workspace([makeProject('p-1', '项目一', 'HT-1')], 'p-1') });
+    expect(sanitizeAttachmentName('../../evil.html')).not.toContain('/');
+    expect(sanitizeAttachmentName('../../evil.html')).not.toContain('\\');
+    expect(sanitizeAttachmentName('\u0000  ')).toBe('document');
+    const attachment = await saveDocumentAttachment(root, {
+      projectId: 'p-1',
+      documentId: 'doc/../../evil',
+      fileName: '../../evil.html',
+      bytes: Buffer.from('<script>alert(1)</script>'),
+    });
+    expect(attachment.storedName).not.toContain('/');
+    expect(attachment.storedName).not.toContain('..');
+    expect(attachment.storedName).toMatch(/\.html$/);
+    expect(attachment.mimeType).toBe('text/html');
+    const listed = await readdir(join(root, 'HT-1 项目一', DOCUMENTS_DIR));
+    expect(listed).toEqual([attachment.storedName]);
+
+    // Imported ids can consist mostly of dashes; the generated stored name must
+    // still start with an alphanumeric segment so it can be read and deleted.
+    const odd = await saveDocumentAttachment(root, {
+      projectId: 'p-1',
+      documentId: 'd--------',
+      fileName: 'odd.txt',
+      bytes: Buffer.from('odd'),
+    });
+    expect(odd.storedName).toMatch(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/);
+    const readOdd = await readDocumentAttachment(root, { projectId: 'p-1', storedName: odd.storedName });
+    expect(readOdd.bytes.toString('utf8')).toBe('odd');
+    expect(await deleteDocumentAttachment(root, { projectId: 'p-1', storedName: odd.storedName })).toEqual({
+      deleted: true,
+    });
+  });
+
+  it('rejects empty, oversized, unsafe, and orphaned attachment operations', async () => {
+    const root = await makeRoot();
+    await writeWorkspace(root, { data: workspace([makeProject('p-1', '项目一', 'HT-1')], 'p-1') });
+    await expect(
+      saveDocumentAttachment(root, {
+        projectId: 'p-1',
+        documentId: 'doc-1',
+        fileName: 'empty.txt',
+        bytes: Buffer.alloc(0),
+      }),
+    ).rejects.toThrow(/空文件/);
+    await expect(
+      saveDocumentAttachment(root, {
+        projectId: 'p-1',
+        documentId: 'doc-1',
+        fileName: 'large.pdf',
+        bytes: Buffer.alloc(MAX_DOCUMENT_BYTES + 1),
+      }),
+    ).rejects.toThrow(/超过/);
+    await expect(
+      readDocumentAttachment(root, { projectId: 'p-1', storedName: '../project.json' }),
+    ).rejects.toThrow(/文件名无效/);
+    await expect(
+      readDocumentAttachment(root, { projectId: 'p-1', storedName: 'doc-missing.pdf' }),
+    ).rejects.toThrow(/不存在/);
+    await expect(
+      saveDocumentAttachment(root, {
+        projectId: 'p-missing',
+        documentId: 'doc-1',
+        fileName: 'a.txt',
+        bytes: Buffer.from('x'),
+      }),
+    ).rejects.toThrow(/找不到项目文件夹/);
+  });
+
+  it('refuses to follow symlinked attachment directories or files', async () => {
+    const root = await makeRoot();
+    const outside = await makeRoot();
+    const savedWorkspace = await writeWorkspace(root, {
+      data: workspace([makeProject('p-1', '项目一', 'HT-1')], 'p-1'),
+    });
+    const folder = savedWorkspace.storage.folders['p-1'];
+    const outsideFile = join(outside, 'outside.txt');
+    await writeFile(outsideFile, 'secret');
+    await mkdir(join(root, folder, DOCUMENTS_DIR));
+    await symlink(outsideFile, join(root, folder, DOCUMENTS_DIR, 'linked.txt'));
+    await expect(
+      readDocumentAttachment(root, { projectId: 'p-1', storedName: 'linked.txt' }),
+    ).rejects.toThrow(/不存在/);
+    await expect(
+      deleteDocumentAttachment(root, { projectId: 'p-1', storedName: 'linked.txt' }),
+    ).rejects.toThrow(/不是普通文件/);
+    expect(await readFile(outsideFile, 'utf8')).toBe('secret');
+
+    const secondRoot = await makeRoot();
+    await writeWorkspace(secondRoot, {
+      data: workspace([makeProject('p-2', '项目二', 'HT-2')], 'p-2'),
+    });
+    await symlink(outside, join(secondRoot, 'HT-2 项目二', DOCUMENTS_DIR));
+    await expect(
+      saveDocumentAttachment(secondRoot, {
+        projectId: 'p-2',
+        documentId: 'doc-1',
+        fileName: 'x.txt',
+        bytes: Buffer.from('x'),
+      }),
+    ).rejects.toThrow(/不是普通文件夹/);
+  });
+
+  it('keeps attachments inside the folder when an import archives the project', async () => {
+    const root = await makeRoot();
+    await writeWorkspace(root, { data: workspace([makeProject('p-1', '项目一', 'HT-1')], 'p-1') });
+    const attachment = await saveDocumentAttachment(root, {
+      projectId: 'p-1',
+      documentId: 'doc-1',
+      fileName: '会议纪要.txt',
+      bytes: Buffer.from('minutes'),
+    });
+    const replace = await writeWorkspace(root, {
+      data: workspace([], null),
+      replaceAll: true,
+    });
+    expect(replace.archivedFolders).toHaveLength(1);
+    const archived = join(root, ARCHIVE_DIR, replace.archivedFolders[0], DOCUMENTS_DIR, attachment.storedName);
+    expect(await readFile(archived, 'utf8')).toBe('minutes');
   });
 });

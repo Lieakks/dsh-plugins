@@ -293,7 +293,7 @@ export function ProjectFormModal({ open, onClose, project, fallbackFocusRef }: P
           <div className="htw-danger-zone">
             <div className="htw-danger-zone-copy">
               <strong>删除项目</strong>
-              <p>删除后，该项目会从工作台移除，节点、风险、文档与周边关系不再显示；其项目文件夹会移入归档目录，可手动恢复。</p>
+              <p>删除后，该项目会从工作台移除，节点、风险、文档与周边关系不再显示；其项目文件夹（含其中的文档附件）会移入归档目录，可手动恢复。</p>
             </div>
             {confirmingDelete ? (
               <div className="htw-danger-zone-confirm">

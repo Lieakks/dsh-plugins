@@ -5,15 +5,28 @@
  * (default: $DSH_HOME/project-workbench). The browser reaches that storage through
  * two owner-only routes on the DSH Web server:
  *
- *   GET  /project-workbench/state -> { initialized, workspace, storage }
- *   POST /project-workbench/save  -> { ok, storage, archivedFolders, updatedAt }
+ *   GET    /project-workbench/state    -> { initialized, workspace, storage }
+ *   POST   /project-workbench/save     -> { ok, storage, archivedFolders, updatedAt }
+ *   POST   /project-workbench/document -> upload one attachment
+ *   GET    /project-workbench/document -> download/preview one attachment
+ *   DELETE /project-workbench/document -> remove one attachment
  *
- * The browser keeps a localStorage cache as a fallback, but the project folders
- * are the primary copy. Every route relies on DSH's authenticated route admission
- * and then refuses any Peer that is not the local owner.
+ * Attachments live in <project folder>/documents/ and are reached by a generated
+ * ASCII stored name, never by the original client file name. The browser keeps a
+ * localStorage cache as a fallback, but the project folders are the primary copy.
+ * Every route relies on DSH's authenticated route admission and then refuses any
+ * Peer that is not the local owner.
  */
 import Schema from '@deepseek-ai/schemastery';
-import { readWorkspace, resolveProjectsRoot, writeWorkspace } from './host/storage.js';
+import {
+  deleteDocumentAttachment,
+  MAX_DOCUMENT_BYTES,
+  readDocumentAttachment,
+  readWorkspace,
+  resolveProjectsRoot,
+  saveDocumentAttachment,
+  writeWorkspace,
+} from './host/storage.js';
 
 export const name = 'project-workbench';
 
@@ -28,7 +41,18 @@ export const Config = Schema.object({
 
 const STATE_PATH = '/project-workbench/state';
 const SAVE_PATH = '/project-workbench/save';
+const DOCUMENT_PATH = '/project-workbench/document';
 const BODY_LIMIT_BYTES = 16 * 1024 * 1024;
+const DOCUMENT_BODY_LIMIT_BYTES = MAX_DOCUMENT_BYTES;
+const SAFE_INLINE_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/bmp',
+  'image/avif',
+]);
 
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
@@ -55,18 +79,47 @@ function refuseNonOwner(res) {
   res.end();
 }
 
-async function readBoundedBody(req) {
+async function readBoundedBuffer(req, limit) {
+  const declared = Number(req.headers['content-length']);
+  if (Number.isFinite(declared) && declared > limit) {
+    req.resume();
+    return null;
+  }
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.byteLength;
-    if (size > BODY_LIMIT_BYTES) {
+    if (size > limit) {
       req.resume();
       return null;
     }
     chunks.push(chunk);
   }
-  return Buffer.concat(chunks, size).toString('utf8');
+  return Buffer.concat(chunks, size);
+}
+
+async function readBoundedBody(req) {
+  const bytes = await readBoundedBuffer(req, BODY_LIMIT_BYTES);
+  return bytes === null ? null : bytes.toString('utf8');
+}
+
+function attachmentErrorStatus(error) {
+  switch (error?.code) {
+    case 'INVALID_PROJECT_ID':
+    case 'INVALID_DOCUMENT_ID':
+    case 'INVALID_DOCUMENT_NAME':
+    case 'INVALID_DOCUMENT_BODY':
+    case 'DOCUMENT_EMPTY':
+      return 400;
+    case 'DOCUMENT_TOO_LARGE':
+      return 413;
+    case 'PROJECT_NOT_FOUND':
+    case 'DOCUMENT_NOT_FOUND':
+    case 'DOCUMENTS_DIR_MISSING':
+      return 404;
+    default:
+      return 500;
+  }
 }
 
 function isRecord(value) {
@@ -181,6 +234,91 @@ export function apply(ctx, config = {}) {
     }
   };
 
+  const documentHandler = async (req, res, peer) => {
+    try {
+      if (!isOwner(peer)) {
+        refuseNonOwner(res);
+        return;
+      }
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      const projectId = url.searchParams.get('projectId') ?? '';
+      if (req.method === 'POST') {
+        const essence = String(req.headers['content-type'] ?? '')
+          .split(';', 1)[0]
+          .trim()
+          .toLowerCase();
+        if (essence !== 'application/octet-stream') {
+          fail(res, 415, 'unsupported-media-type', '上传附件需要使用 application/octet-stream');
+          return;
+        }
+        const documentId = url.searchParams.get('documentId') ?? '';
+        const fileName = url.searchParams.get('name') ?? '';
+        let bytes;
+        try {
+          bytes = await readBoundedBuffer(req, DOCUMENT_BODY_LIMIT_BYTES);
+        } catch {
+          fail(res, 400, 'bad-request', '读取附件内容失败');
+          return;
+        }
+        if (bytes === null) {
+          fail(res, 413, 'payload-too-large', '附件超过大小限制');
+          return;
+        }
+        const attachment = await enqueue(() =>
+          saveDocumentAttachment(root, { projectId, documentId, fileName, bytes }),
+        );
+        sendJson(res, 200, { ok: true, attachment });
+        return;
+      }
+      if (req.method === 'GET') {
+        const storedName = url.searchParams.get('storedName') ?? '';
+        const file = await enqueue(() =>
+          readDocumentAttachment(root, { projectId, storedName }),
+        );
+        const headerName = String(storedName).replace(/[^A-Za-z0-9._-]/g, '_') || 'document';
+        const inline =
+          url.searchParams.get('inline') === '1' && SAFE_INLINE_MIME_TYPES.has(file.mimeType);
+        res.statusCode = 200;
+        res.setHeader('content-type', file.mimeType);
+        res.setHeader('content-length', String(file.size));
+        res.setHeader(
+          'content-disposition',
+          `${inline ? 'inline' : 'attachment'}; filename="${headerName}"`,
+        );
+        res.setHeader('cache-control', 'private, no-store');
+        res.setHeader('x-content-type-options', 'nosniff');
+        res.end(file.bytes);
+        return;
+      }
+      if (req.method === 'DELETE') {
+        const storedName = url.searchParams.get('storedName') ?? '';
+        const result = await enqueue(() =>
+          deleteDocumentAttachment(root, { projectId, storedName }),
+        );
+        sendJson(res, 200, { ok: true, deleted: result.deleted === true });
+        return;
+      }
+      res.statusCode = 405;
+      res.setHeader('allow', 'GET, POST, DELETE');
+      res.end();
+    } catch (error) {
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
+      const status = attachmentErrorStatus(error);
+      const code =
+        status === 400
+          ? 'bad-request'
+          : status === 404
+            ? 'not-found'
+            : status === 413
+              ? 'payload-too-large'
+              : 'storage-failed';
+      fail(res, status, code, `附件操作失败：${messageOf(error)}`);
+    }
+  };
+
   ctx.effect(
     () =>
       ctx.webServer.register({
@@ -198,5 +336,14 @@ export function apply(ctx, config = {}) {
         handler: saveHandler,
       }),
     `project-workbench: POST ${SAVE_PATH}`,
+  );
+  ctx.effect(
+    () =>
+      ctx.webServer.register({
+        kind: 'exact',
+        path: DOCUMENT_PATH,
+        handler: documentHandler,
+      }),
+    `project-workbench: document ${DOCUMENT_PATH}`,
   );
 }

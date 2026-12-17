@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspaceData } from '../types';
 import {
+  DOCUMENT_ROUTE,
+  deleteDocumentFile,
+  fetchDocumentFile,
   loadWorkspaceState,
   saveWorkspaceState,
+  uploadDocumentFile,
   WORKSPACE_SAVE_ROUTE,
   WORKSPACE_STATE_ROUTE,
 } from './storage';
@@ -80,5 +84,65 @@ describe('workspace folder client', () => {
   it('maps a network failure to an actionable error', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('network down')));
     await expect(loadWorkspaceState()).rejects.toThrow(/无法连接项目文件夹服务/);
+  });
+});
+
+
+describe('document attachment client', () => {
+  const attachment = {
+    fileName: '需求规格.pdf',
+    storedName: 'doc_1-abc123-0123abcd.pdf',
+    mimeType: 'application/pdf',
+    size: 12,
+    uploadedAt: '2026-12-17T15:00:00.000Z',
+  };
+
+  it('uploads the original file bytes with an encoded file name', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(200, { ok: true, attachment }));
+    vi.stubGlobal('fetch', fetchMock);
+    const file = new File(['%PDF-1.4 ok'], '需求规格.pdf', { type: 'application/pdf' });
+    const uploaded = await uploadDocumentFile('p-1', 'doc_1', file);
+    expect(uploaded).toEqual(attachment);
+    const [route, init] = fetchMock.mock.calls[0];
+    const url = new URL(route, 'http://127.0.0.1');
+    expect(url.pathname).toBe(`/${DOCUMENT_ROUTE}`);
+    expect(url.searchParams.get('projectId')).toBe('p-1');
+    expect(url.searchParams.get('documentId')).toBe('doc_1');
+    expect(url.searchParams.get('name')).toBe('需求规格.pdf');
+    expect(init.method).toBe('POST');
+    expect(init.headers['content-type']).toBe('application/octet-stream');
+    expect(init.body).toBe(file);
+  });
+
+  it('downloads attachment bytes and maps missing/session errors to readable messages', async () => {
+    const blob = new Blob(['%PDF-1.4 ok'], { type: 'application/pdf' });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(blob, { status: 200, headers: { 'content-type': 'application/pdf' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const downloaded = await fetchDocumentFile('p-1', attachment.storedName);
+    expect(await downloaded.text()).toBe('%PDF-1.4 ok');
+    const url = new URL(fetchMock.mock.calls[0][0], 'http://127.0.0.1');
+    expect(url.pathname).toBe(`/${DOCUMENT_ROUTE}`);
+    expect(url.searchParams.get('storedName')).toBe(attachment.storedName);
+    expect(fetchMock.mock.calls[0][1].method).toBe('GET');
+
+    fetchMock.mockResolvedValueOnce(response(404, { message: '附件文件不存在或已被删除' }));
+    await expect(fetchDocumentFile('p-1', attachment.storedName)).rejects.toThrow(/不存在/);
+    fetchMock.mockResolvedValueOnce(response(401, { message: 'nope' }));
+    await expect(fetchDocumentFile('p-1', attachment.storedName)).rejects.toThrow(/鉴权/);
+  });
+
+  it('deletes an attachment through the document route and rejects malformed metadata', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(200, { ok: true, deleted: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await deleteDocumentFile('p-1', attachment.storedName)).toBe(true);
+    const [route, init] = fetchMock.mock.calls[0];
+    expect(new URL(route, 'http://127.0.0.1').searchParams.get('storedName')).toBe(attachment.storedName);
+    expect(init.method).toBe('DELETE');
+
+    fetchMock.mockResolvedValueOnce(response(200, { ok: true, attachment: { ...attachment, storedName: '../x' } }));
+    const file = new File(['x'], 'a.pdf', { type: 'application/pdf' });
+    await expect(uploadDocumentFile('p-1', 'doc_1', file)).rejects.toThrow(/无效的附件文件名/);
   });
 });

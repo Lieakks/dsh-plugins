@@ -1,10 +1,15 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
+  Download,
   ExternalLink,
+  Eye,
   FilePlus2,
   FileText,
+  LoaderCircle,
+  Paperclip,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   X,
@@ -12,13 +17,20 @@ import {
 import { Avatar } from '../components/Avatar';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { DocumentFormModal } from '../components/DocumentFormModal';
+import { DocumentPreviewModal } from '../components/DocumentPreviewModal';
 import { EmptyState } from '../components/EmptyState';
 import { useToast } from '../components/Toast';
 import {
   DOCUMENT_STATUS_LABELS,
   DOCUMENT_TYPE_LABELS,
 } from '../constants';
+import {
+  documentPreviewKind,
+  formatFileSize,
+  MAX_DOCUMENT_BYTES,
+} from '../lib/documents';
 import { formatDotDate } from '../lib/format';
+import { fetchDocumentFile } from '../lib/storage';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type { DocumentStatus, ProjectDocument } from '../types';
 
@@ -33,14 +45,25 @@ const STATUS_FILTERS: Array<{ key: StatusFilter; label: string }> = [
 ];
 
 export function DocumentsView() {
-  const { activeProject: project, deleteDocument } = useWorkspace();
+  const {
+    activeProject: project,
+    deleteDocument,
+    replaceDocumentAttachment,
+    removeDocumentAttachment,
+    storageMode,
+  } = useWorkspace();
   const toast = useToast();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [query, setQuery] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ProjectDocument | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProjectDocument | null>(null);
+  const [removeAttachmentTarget, setRemoveAttachmentTarget] = useState<ProjectDocument | null>(null);
+  const [previewDocument, setPreviewDocument] = useState<ProjectDocument | null>(null);
+  const [busyDocumentId, setBusyDocumentId] = useState<string | null>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
+  const attachmentTargetRef = useRef<ProjectDocument | null>(null);
 
   const sorted = useMemo(
     () =>
@@ -73,6 +96,7 @@ export function DocumentsView() {
         document.owner,
         document.version,
         DOCUMENT_TYPE_LABELS[document.type],
+        document.attachment?.fileName ?? '',
         ...document.tags,
       ]
         .join(' ')
@@ -95,10 +119,102 @@ export function DocumentsView() {
     setFormOpen(true);
   }
 
-  function handleDelete() {
+  async function handleDelete() {
     if (!deleteTarget) return;
-    deleteDocument(deleteTarget.id);
-    toast.success('文档记录已删除');
+    const target = deleteTarget;
+    setBusyDocumentId(target.id);
+    try {
+      await deleteDocument(target.id);
+      toast.success(target.attachment ? '文档记录与附件文件已删除' : '文档记录已删除');
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : '删除文档失败');
+    } finally {
+      setBusyDocumentId(null);
+    }
+  }
+
+  function handlePreview(target: ProjectDocument) {
+    if (!target.attachment) return;
+    if (storageMode !== 'filesystem') {
+      toast.error('文件存储暂不可用，无法在线预览附件');
+      return;
+    }
+    setPreviewDocument(target);
+  }
+
+  async function handleDownload(target: ProjectDocument) {
+    const attachment = target.attachment;
+    if (!attachment || !project) return;
+    if (storageMode !== 'filesystem') {
+      toast.error('文件存储暂不可用，无法下载附件');
+      return;
+    }
+    setBusyDocumentId(target.id);
+    try {
+      const blob = await fetchDocumentFile(project.id, attachment.storedName);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = attachment.fileName || 'document';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success('附件已开始下载');
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : '下载附件失败，请稍后重试');
+    } finally {
+      setBusyDocumentId(null);
+    }
+  }
+
+  function requestAttachmentFile(target: ProjectDocument) {
+    if (storageMode !== 'filesystem') {
+      toast.error('文件存储暂不可用，无法上传附件');
+      return;
+    }
+    if (busyDocumentId !== null) return;
+    attachmentTargetRef.current = target;
+    attachmentInputRef.current?.click();
+  }
+
+  async function handleAttachmentFile(event: ChangeEvent<HTMLInputElement>) {
+    const target = attachmentTargetRef.current;
+    attachmentTargetRef.current = null;
+    const file = event.target.files?.[0] ?? null;
+    event.target.value = '';
+    if (!target || !file) return;
+    if (file.size === 0) {
+      toast.error('不能上传空文件');
+      return;
+    }
+    if (file.size > MAX_DOCUMENT_BYTES) {
+      toast.error(`附件超过 ${Math.round(MAX_DOCUMENT_BYTES / (1024 * 1024))} MB 限制`);
+      return;
+    }
+    setBusyDocumentId(target.id);
+    try {
+      await replaceDocumentAttachment(target.id, file);
+      toast.success(target.attachment ? '附件已替换' : '附件已上传');
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : '上传附件失败，请稍后重试');
+    } finally {
+      setBusyDocumentId(null);
+    }
+  }
+
+  async function handleRemoveAttachment() {
+    if (!removeAttachmentTarget) return;
+    const target = removeAttachmentTarget;
+    setBusyDocumentId(target.id);
+    try {
+      await removeDocumentAttachment(target.id);
+      toast.success('附件已移除');
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : '移除附件失败');
+    } finally {
+      setBusyDocumentId(null);
+    }
   }
 
   return (
@@ -175,7 +291,13 @@ export function DocumentsView() {
         </div>
       ) : (
         <div className="htw-doc-grid">
-          {visible.map((document) => (
+          {visible.map((document) => {
+            const busy = busyDocumentId === document.id;
+            const anyBusy = busyDocumentId !== null;
+            const previewKind = document.attachment
+              ? documentPreviewKind(document.attachment)
+              : null;
+            return (
             <article className="htw-card htw-doc-card" key={document.id}>
               <div className="htw-doc-card-top">
                 <span className="htw-doc-type">
@@ -191,6 +313,7 @@ export function DocumentsView() {
                     aria-label={`编辑文档：${document.title}`}
                     title="编辑文档"
                     onClick={() => openEdit(document)}
+                    disabled={busy}
                   >
                     <Pencil size={15} />
                   </button>
@@ -200,6 +323,7 @@ export function DocumentsView() {
                     aria-label={`删除文档：${document.title}`}
                     title="删除文档"
                     onClick={() => setDeleteTarget(document)}
+                    disabled={busy}
                   >
                     <Trash2 size={15} />
                   </button>
@@ -217,6 +341,89 @@ export function DocumentsView() {
                   </div>
                 ) : null}
               </div>
+
+              {document.attachment ? (
+                <div className="htw-doc-attachment">
+                  <div className="htw-doc-attachment-main">
+                    <span className="htw-doc-attachment-icon" aria-hidden="true">
+                      <Paperclip size={14} />
+                    </span>
+                    <div className="htw-doc-attachment-copy">
+                      <strong title={document.attachment.fileName}>{document.attachment.fileName}</strong>
+                      <small>
+                        {formatFileSize(document.attachment.size)} ·{' '}
+                        {formatDotDate(document.attachment.uploadedAt.slice(0, 10))} 上传
+                        {previewKind === 'unsupported' ? ' · 仅下载查看' : ' · 可在线预览'}
+                      </small>
+                    </div>
+                  </div>
+                  <div className="htw-doc-attachment-actions">
+                    {busy ? (
+                      <LoaderCircle size={14} className="htw-doc-spinner" aria-hidden="true" />
+                    ) : null}
+                    <button
+                      type="button"
+                      className="htw-icon-btn"
+                      aria-label={`在线预览附件：${document.attachment.fileName}`}
+                      title="在线预览"
+                      onClick={() => handlePreview(document)}
+                      disabled={anyBusy}
+                    >
+                      <Eye size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="htw-icon-btn"
+                      aria-label={`下载附件：${document.attachment.fileName}`}
+                      title="下载附件"
+                      onClick={() => void handleDownload(document)}
+                      disabled={anyBusy}
+                    >
+                      <Download size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="htw-icon-btn"
+                      aria-label={`替换附件：${document.attachment.fileName}`}
+                      title="替换附件"
+                      onClick={() => requestAttachmentFile(document)}
+                      disabled={anyBusy}
+                    >
+                      <RefreshCw size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="htw-icon-btn htw-icon-btn-danger"
+                      aria-label={`移除附件：${document.attachment.fileName}`}
+                      title="移除附件"
+                      onClick={() => setRemoveAttachmentTarget(document)}
+                      disabled={anyBusy}
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="htw-doc-attachment htw-doc-attachment-empty">
+                  <span className="htw-doc-attachment-none">
+                    <Paperclip size={14} aria-hidden="true" />
+                    尚未上传原文件
+                  </span>
+                  <button
+                    type="button"
+                    className="htw-doc-upload-link"
+                    onClick={() => requestAttachmentFile(document)}
+                    disabled={anyBusy}
+                  >
+                    {busy ? (
+                      <LoaderCircle size={13} className="htw-doc-spinner" aria-hidden="true" />
+                    ) : (
+                      <Plus size={13} aria-hidden="true" />
+                    )}
+                    上传附件
+                  </button>
+                </div>
+              )}
 
               <div className="htw-doc-card-footer">
                 <div className="htw-doc-card-meta">
@@ -243,24 +450,59 @@ export function DocumentsView() {
                 ) : null}
               </div>
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
 
+      <input
+        ref={attachmentInputRef}
+        type="file"
+        className="htw-sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(event) => void handleAttachmentFile(event)}
+      />
       <DocumentFormModal open={formOpen} onClose={() => setFormOpen(false)} document={editing} />
+      {previewDocument ? (
+        <DocumentPreviewModal
+          open
+          document={previewDocument}
+          projectId={project.id}
+          onClose={() => setPreviewDocument(null)}
+          onDownload={(target) => void handleDownload(target)}
+        />
+      ) : null}
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title="删除文档记录"
         description={
           <>
-            确定要删除文档「<strong>{deleteTarget?.title}</strong>」吗？文档的版本、标签与在线链接记录将一并移除，
-            此操作无法撤销。
+            确定要删除文档「<strong>{deleteTarget?.title}</strong>」吗？文档的版本、标签与在线链接记录将一并移除
+            {deleteTarget?.attachment
+              ? '，保存在项目文件夹中的附件文件也会被永久删除'
+              : ''}
+            ，此操作无法撤销。
           </>
         }
         confirmLabel="删除文档"
-        onConfirm={handleDelete}
+        onConfirm={() => void handleDelete()}
         onClose={() => setDeleteTarget(null)}
         fallbackFocusRef={addButtonRef}
+      />
+      <ConfirmDialog
+        open={Boolean(removeAttachmentTarget)}
+        title="删除附件文件"
+        description={
+          <>
+            确定要删除文档「<strong>{removeAttachmentTarget?.title}</strong>」的附件「
+            <strong>{removeAttachmentTarget?.attachment?.fileName}</strong>」吗？文档记录与元数据会保留，
+            但项目文件夹中的原文件将被永久删除。
+          </>
+        }
+        confirmLabel="删除附件"
+        onConfirm={() => void handleRemoveAttachment()}
+        onClose={() => setRemoveAttachmentTarget(null)}
       />
     </div>
   );

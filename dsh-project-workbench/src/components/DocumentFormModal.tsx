@@ -1,9 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { LoaderCircle, Paperclip, X } from 'lucide-react';
 import {
   DOCUMENT_STATUS_LABELS,
   DOCUMENT_TYPE_LABELS,
 } from '../constants';
-import { todayISO } from '../lib/format';
+import { formatDotDate, todayISO } from '../lib/format';
+import { formatFileSize, MAX_DOCUMENT_BYTES } from '../lib/documents';
 import { collectOwnerOptions } from '../lib/people';
 import { useWorkspace } from '../store/WorkspaceContext';
 import type {
@@ -45,7 +47,7 @@ function parseTags(value: string): string[] {
 }
 
 export function DocumentFormModal({ open, onClose, document }: DocumentFormModalProps) {
-  const { activeProject, addDocument, updateDocument } = useWorkspace();
+  const { activeProject, saveDocument, storageMode } = useWorkspace();
   const toast = useToast();
   const isEditing = Boolean(document);
   const [form, setForm] = useState<DocumentFormState>(() => ({
@@ -60,10 +62,18 @@ export function DocumentFormModal({ open, onClose, document }: DocumentFormModal
     tags: '',
   }));
   const [error, setError] = useState<string | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [removeAttachment, setRemoveAttachment] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setFile(null);
+    setRemoveAttachment(false);
+    setSaving(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
     setForm(
       document
         ? {
@@ -95,8 +105,38 @@ export function DocumentFormModal({ open, onClose, document }: DocumentFormModal
     setForm((previous) => ({ ...previous, [key]: value }));
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function clearSelectedFile() {
+    setFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }
+
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const selected = event.target.files?.[0] ?? null;
+    event.target.value = '';
+    if (!selected) return;
+    if (selected.size === 0) {
+      setFile(null);
+      setError('不能上传空文件');
+      return;
+    }
+    if (selected.size > MAX_DOCUMENT_BYTES) {
+      setFile(null);
+      setError(`附件超过 ${Math.round(MAX_DOCUMENT_BYTES / (1024 * 1024))} MB 限制`);
+      return;
+    }
+    setError(null);
+    setFile(selected);
+    setRemoveAttachment(false);
+  }
+
+  function handleRemoveAttachmentToggle(checked: boolean) {
+    setRemoveAttachment(checked);
+    if (checked) clearSelectedFile();
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving) return;
     if (!form.title.trim()) {
       setError('请填写文档标题');
       return;
@@ -121,7 +161,6 @@ export function DocumentFormModal({ open, onClose, document }: DocumentFormModal
         return;
       }
     }
-    setError(null);
     const input: DocumentInput = {
       title: form.title.trim(),
       description: form.description.trim(),
@@ -133,32 +172,66 @@ export function DocumentFormModal({ open, onClose, document }: DocumentFormModal
       url,
       tags: parseTags(form.tags),
     };
-    if (document) {
-      updateDocument(document.id, input);
-      toast.success('文档信息已更新');
-    } else {
-      addDocument(input);
-      toast.success('文档已登记');
+    setError(null);
+    setSaving(true);
+    try {
+      await saveDocument(input, {
+        documentId: document?.id,
+        file,
+        removeAttachment: removeAttachment && !file,
+      });
+      if (file) {
+        toast.success(document ? '文档信息与附件已更新' : '文档与附件已保存');
+      } else if (removeAttachment && document?.attachment) {
+        toast.success('文档信息已更新，附件已移除');
+      } else {
+        toast.success(document ? '文档信息已更新' : '文档已登记');
+      }
+      onClose();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : '保存文档失败，请稍后重试');
+    } finally {
+      setSaving(false);
     }
-    onClose();
   }
+
+  function requestClose() {
+    if (!saving) onClose();
+  }
+
+  const fileDisabled = saving || storageMode !== 'filesystem' || removeAttachment;
+  const maxMb = Math.round(MAX_DOCUMENT_BYTES / (1024 * 1024));
 
   const ownerOptions = activeProject ? collectOwnerOptions(activeProject) : [];
 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={requestClose}
       title={isEditing ? '编辑文档记录' : '登记项目文档'}
-      subtitle="记录文档的版本、状态和存放位置，让团队随时找到最新依据。"
+      subtitle="记录文档的版本、状态和存放位置；也可以把原文件直接保存到项目文件夹。"
       size="lg"
       footer={
         <>
-          <button type="button" className="htw-btn htw-btn-secondary" onClick={onClose}>
+          <button type="button" className="htw-btn htw-btn-secondary" onClick={requestClose} disabled={saving}>
             取消
           </button>
-          <button type="submit" form="document-form" className="htw-btn htw-btn-primary">
-            {isEditing ? '保存修改' : '登记文档'}
+          <button
+            type="submit"
+            form="document-form"
+            className="htw-btn htw-btn-primary"
+            disabled={saving}
+          >
+            {saving ? (
+              <>
+                <LoaderCircle size={15} className="htw-doc-spinner" aria-hidden="true" />
+                {file ? '上传中…' : '保存中…'}
+              </>
+            ) : isEditing ? (
+              '保存修改'
+            ) : (
+              '登记文档'
+            )}
           </button>
         </>
       }
@@ -285,6 +358,81 @@ export function DocumentFormModal({ open, onClose, document }: DocumentFormModal
           />
           <span className="htw-field-hint">最多保留 8 个标签，方便检索与归档。</span>
         </label>
+
+        <div className="htw-field htw-doc-attachment-field">
+          <span className="htw-field-label">文档原文件</span>
+          {document?.attachment ? (
+            <div className="htw-doc-current-file">
+              <span className="htw-doc-file-icon" aria-hidden="true">
+                <Paperclip size={15} />
+              </span>
+              <div className="htw-doc-file-copy">
+                <strong title={document.attachment.fileName}>{document.attachment.fileName}</strong>
+                <span>
+                  {formatFileSize(document.attachment.size)} ·{' '}
+                  {formatDotDate(document.attachment.uploadedAt.slice(0, 10))} 上传
+                </span>
+              </div>
+            </div>
+          ) : (
+            <p className="htw-doc-no-file">尚未上传原文件，可继续登记外部链接或在此上传附件。</p>
+          )}
+
+          <input
+            ref={fileInputRef}
+            className="htw-input htw-file-input"
+            type="file"
+            onChange={handleFileChange}
+            disabled={fileDisabled}
+            aria-label={document?.attachment ? '选择用于替换的附件文件' : '选择要上传的文档附件'}
+          />
+          <span className="htw-field-hint">
+            {storageMode === 'filesystem'
+              ? `原文件保存在当前项目文件夹的 documents/ 子目录；单个文件不超过 ${maxMb} MB。可在线预览 PDF、常见图片和文本文件，其他格式可下载后查看。`
+              : '文件存储暂不可用，当前只能保存文档登记信息；恢复文件存储后可重新编辑并上传附件。'}
+          </span>
+
+          {file ? (
+            <div className="htw-doc-selected-file">
+              <span className="htw-doc-file-icon" aria-hidden="true">
+                <Paperclip size={14} />
+              </span>
+              <span className="htw-doc-selected-name" title={file.name}>
+                {file.name}
+              </span>
+              <span className="htw-doc-selected-size">{formatFileSize(file.size)}</span>
+              <button
+                type="button"
+                className="htw-icon-btn htw-icon-btn-quiet"
+                aria-label="取消选择附件"
+                title="取消选择"
+                onClick={clearSelectedFile}
+                disabled={saving}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          ) : null}
+
+          {document?.attachment ? (
+            <label className="htw-doc-remove-toggle">
+              <input
+                type="checkbox"
+                checked={removeAttachment}
+                disabled={saving || storageMode !== 'filesystem'}
+                onChange={(event) => handleRemoveAttachmentToggle(event.target.checked)}
+              />
+              <span>保存时移除当前附件文件（元数据会保留）</span>
+            </label>
+          ) : null}
+
+          {file && document?.attachment ? (
+            <span className="htw-doc-file-note">保存成功后将替换当前附件，旧文件会从项目文件夹删除。</span>
+          ) : null}
+          {removeAttachment && document?.attachment ? (
+            <span className="htw-doc-file-note htw-is-warning">保存成功后将删除当前附件文件，且无法恢复。</span>
+          ) : null}
+        </div>
       </form>
     </Modal>
   );

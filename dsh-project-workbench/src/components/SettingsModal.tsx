@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Download, HardDrive, RotateCcw, Upload } from 'lucide-react';
+import { stripDocumentAttachments, stripRawDocumentAttachments } from '../lib/documents';
 import { todayISO } from '../lib/format';
 import { parseWorkspace } from '../lib/validation';
 import { useWorkspace } from '../store/WorkspaceContext';
@@ -52,8 +53,9 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const stats = workspaceStats(data);
 
   function handleExport() {
+    const { workspace: exportable, removed } = stripDocumentAttachments(data);
     const payload = {
-      ...data,
+      ...exportable,
       exportedAt: new Date().toISOString(),
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -65,7 +67,11 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast.success('已导出工作区数据');
+    toast.success(
+      removed > 0
+        ? `已导出工作区数据；${removed} 个附件文件未包含在 JSON 中，原文件仍在项目文件夹`
+        : '已导出工作区数据',
+    );
   }
 
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
@@ -82,7 +88,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
       } catch {
         throw new Error('文件内容不是有效的 JSON，请确认选择的是工作区导出文件');
       }
-      const parsed = parseWorkspace(raw);
+      const parsed = parseWorkspace(stripRawDocumentAttachments(raw));
       setPendingImport({ data: parsed, name: file.name });
     } catch (caught) {
       setPendingImport(null);
@@ -133,7 +139,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             </strong>
             <p>
               {storageMode === 'filesystem'
-                ? '每个项目保存为一个独立文件夹（project.json），工作区顺序与当前项目记录在 workspace.json；浏览器仍保留一份本地缓存作为兜底。'
+                ? '每个项目保存为一个独立文件夹：project.json 记录项目数据，documents/ 保存上传的文档原文件；工作区顺序与当前项目记录在 workspace.json，浏览器仍保留一份本地缓存作为兜底。'
                 : '项目文件夹暂时无法读取或保存，当前修改只写入浏览器缓存。恢复文件存储前，请先导出 JSON 备份；刷新页面可重试连接。'}
             </p>
             {storageWarnings.length > 0 ? (
@@ -192,7 +198,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         <section className="htw-settings-block">
           <div className="htw-settings-block-copy">
             <h3>导出工作区</h3>
-            <p>将全部项目及其节点、风险、文档、关系导出为一个 JSON 文件，便于备份或迁移；项目文件夹本身也会持续保存。</p>
+            <p>将全部项目及其节点、风险、文档登记信息、关系导出为一个 JSON 文件。文档附件原文件不包含在 JSON 中，它们保存在各项目文件夹的 documents/ 子目录。</p>
           </div>
           <button type="button" className="htw-btn htw-btn-secondary" onClick={handleExport}>
             <Download size={16} />
@@ -203,7 +209,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         <section className="htw-settings-block">
           <div className="htw-settings-block-copy">
             <h3>导入工作区</h3>
-            <p>选择此前由项目工作台导出的 JSON 文件。导入会覆盖当前工作区的全部数据，被替换的项目文件夹会移入归档目录。</p>
+            <p>选择此前由项目工作台导出的 JSON 文件。导入会覆盖当前工作区的全部数据，被替换的项目文件夹（含其中的附件文件）会移入归档目录；JSON 不含附件，文档记录的附件关联会被清除。</p>
           </div>
           <button type="button" className="htw-btn htw-btn-secondary" onClick={() => fileRef.current?.click()}>
             <Upload size={16} />
@@ -226,6 +232,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               <p>
                 {pendingImport.name} 包含 {pendingImport.data.projects.length} 个项目、
                 {workspaceStats(pendingImport.data).milestones} 个节点；当前工作区数据将被替换。
+                附件文件不随 JSON 导入，文档的附件关联会被清除；原项目文件夹（含附件）会归档。
               </p>
             </div>
             <div className="htw-inline-confirm-actions">
@@ -246,7 +253,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         <section className="htw-settings-block htw-settings-block-danger">
           <div className="htw-settings-block-copy">
             <h3>恢复演示数据</h3>
-            <p>重置为初始的两个演示项目，当前工作区中的修改会从界面移除，原有项目文件夹会移入归档目录。</p>
+            <p>重置为初始的两个演示项目，当前工作区中的修改会从界面移除，原有项目文件夹（含附件文件）会移入归档目录。</p>
           </div>
           <button
             type="button"
@@ -265,7 +272,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           <div className="htw-inline-confirm htw-inline-confirm-danger">
             <div>
               <strong>确认恢复演示数据？</strong>
-              <p>当前项目会从工作台替换为演示数据，原有项目文件夹会移入归档目录。建议先导出备份。</p>
+              <p>当前项目会从工作台替换为演示数据，原有项目文件夹（含附件文件）会移入归档目录。建议先导出 JSON 备份。</p>
             </div>
             <div className="htw-inline-confirm-actions">
               <button type="button" className="htw-btn htw-btn-danger htw-btn-sm" onClick={handleResetConfirm}>

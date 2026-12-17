@@ -193,3 +193,52 @@ describe('workspace validation: storage-safe project ids', () => {
     expect(parseWorkspace(input).projects[0].id).toBe('p_m9x8abc7');
   });
 });
+
+
+describe('workspace validation: document attachments', () => {
+  it('preserves valid attachment metadata', () => {
+    const input = serialisedSeed();
+    input.projects[0].documents[0].attachment = {
+      fileName: '需求规格.pdf',
+      storedName: 'doc-xl-1-m9x8-0123abcd.pdf',
+      mimeType: 'application/pdf',
+      size: 12345,
+      uploadedAt: '2026-12-17T15:00:00.000Z',
+    };
+    const parsed = parseWorkspace(input);
+    expect(parsed.projects[0].documents[0].attachment).toEqual(input.projects[0].documents[0].attachment);
+    expect(parsed.projects[0].documents[1].attachment).toBeUndefined();
+  });
+
+  it('rejects unsafe stored names and malformed attachment metadata', () => {
+    const unsafe = serialisedSeed();
+    unsafe.projects[0].documents[0].attachment = {
+      fileName: 'x.pdf',
+      storedName: '../project.json',
+      mimeType: 'application/pdf',
+      size: 1,
+      uploadedAt: '2026-12-17T15:00:00.000Z',
+    };
+    expect(() => parseWorkspace(unsafe)).toThrow(/存储文件名/);
+
+    const negative = serialisedSeed();
+    negative.projects[0].documents[0].attachment = {
+      fileName: 'x.pdf',
+      storedName: 'doc-1.pdf',
+      mimeType: 'application/pdf',
+      size: -1,
+      uploadedAt: '2026-12-17T15:00:00.000Z',
+    };
+    expect(() => parseWorkspace(negative)).toThrow(/文件大小/);
+
+    const badTime = serialisedSeed();
+    badTime.projects[0].documents[0].attachment = {
+      fileName: 'x.pdf',
+      storedName: 'doc-1.pdf',
+      mimeType: 'application/pdf',
+      size: 1,
+      uploadedAt: 'yesterday',
+    };
+    expect(() => parseWorkspace(badTime)).toThrow(/上传时间/);
+  });
+});
