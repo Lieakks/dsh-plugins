@@ -20,7 +20,7 @@
 - 按包名（npm 发布包）：`plugin_manager install_bundle target=@lieakks/<目录名>`
 - 按本地目录（`link:` 到 clone，改代码即时生效）：`plugin_manager install_bundle target=<本仓库路径>/<插件目录>`
 
-六个插件均已发布到 npm，scope 为 `@lieakks`；已发布版本与下载入口以 [index.json](index.json) 为准，各插件当前仓库版本见各自目录下的 `package.json`（项目工作台 1.1.0 已入库，待 npm 认证恢复后发布）。
+六个插件均已发布到 npm，scope 为 `@lieakks`；已发布版本与下载入口以 [index.json](index.json) 为准，各插件当前仓库版本见各自目录下的 `package.json`；项目工作台 1.1.0 已发布到 npm。
 
 ## 兼容性声明（engines.dsh）
 

@@ -21,8 +21,8 @@
       "name": "@lieakks/dsh-project-workbench",
       "title": { "en": "Project workbench", "zh": "项目工作台" },
       "description": {
-        "en": "A local-first project workbench inside the DSH main panel: progress tracking with an expandable Gantt chart, milestones, a 5×5 risk matrix, document metadata and a stakeholder map.",
-        "zh": "集成在 DSH 主面板的本地项目工作台：进度追踪（含可展开甘特图）、节点、5×5 风险矩阵、文档台账与周边关系地图。"
+        "en": "A local-first project workbench inside the DSH main panel: hierarchical milestones with automatic parent roll-ups, progress tracking with an expandable Gantt chart, folder-based Host storage, a 5×5 risk matrix, document metadata and a stakeholder map.",
+        "zh": "集成在 DSH 主面板的本地项目工作台：父子层级节点与自动汇总、进度追踪（含可展开甘特图）、按项目文件夹持久化保存、5×5 风险矩阵、文档台账与周边关系地图。"
       },
       "author": "Lieakks",
       "icon": "https://raw.githubusercontent.com/Lieakks/dsh-plugins/main/dsh-project-workbench/icon.svg",
@@ -30,12 +30,12 @@
       "repository": { "url": "https://github.com/Lieakks/dsh-plugins", "directory": "dsh-project-workbench" },
       "metadata": {
         "category": "tools",
-        "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "project-management", "workbench", "gantt"]
+        "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "project-management", "workbench", "gantt", "hierarchy", "filesystem"]
       },
       "versions": [
         {
-          "version": "1.0.1",
-          "publishTimestamp": 1797431891,
+          "version": "1.1.0",
+          "publishTimestamp": 1797519387,
           "source": { "type": "npm", "registry": "https://registry.npmjs.org/" },
           "engines": { "dsh": ">=0.3.0-rc.2 <0.3.1-0" }
         }
