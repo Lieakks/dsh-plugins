@@ -20,19 +20,29 @@
 - 按包名（npm 发布包）：`plugin_manager install_bundle target=@lieakks/<目录名>`
 - 按本地目录（`link:` 到 clone，改代码即时生效）：`plugin_manager install_bundle target=<本仓库路径>/<插件目录>`
 
-六个插件均已发布到 npm，scope 为 `@lieakks`；已发布版本与下载入口以 [index.json](index.json) 为准，各插件当前仓库版本见各自目录下的 `package.json`；项目工作台 1.1.0、额度消耗 1.1.0 已发布到 npm。
+六个插件均已发布到 npm，scope 为 `@lieakks`；已发布版本与下载入口以 [index.json](index.json) 为准，各插件当前仓库版本见各自目录下的 `package.json`；项目工作台 1.2.0、额度消耗 1.1.0 已发布到 npm。
 
 ## 兼容性声明（engines.dsh）
 
 `engines.dsh` 只声明**验证过**的 DSH 版本窗口，不写"大概能用"的范围：
 
 - 四个既有插件（账号余额、皮肤、Markdown 编辑器、输入润色）：`>=0.2.2-rc.5 <0.3.1-0` —— 覆盖 0.2.2 / 0.2.3 / 0.3.0 三条补丁线；实测 `0.2.2-rc.3`、`0.2.2-rc.5`、`0.2.3-alpha.3`、`0.3.0-rc.1`。0.3.0-rc.1 上验证到：插件行装载、markdown 读写路由注册（其余插件的界面表现由使用者确认）
-- 项目工作台（`dsh-project-workbench`）：`>=0.3.0-rc.2 <0.3.1-0` —— 在 `0.3.0-rc.2` 上验证插件行装载、`main` / `sidebar.panellist` 槽位注册、Host 路由 `/project-workbench/state` 与 `/project-workbench/save` 注册、`projectsRoot` Config schema 及本机文件夹读写单元测试；1.1.0 起需要 Host 的 `webServer` 路由与可写目录
+- 项目工作台（`dsh-project-workbench`）：`>=0.3.0-rc.2 <0.3.1-0` —— 在 `0.3.0-rc.2` 上验证插件行装载、`main` / `sidebar.panellist` 槽位注册、Host 路由 `/project-workbench/state`、`/project-workbench/save` 与 `/project-workbench/document` 注册、`projectsRoot` Config schema 及本机文件夹/附件读写单元测试；1.1.0 起需要 Host 的 `webServer` 路由与可写目录
 - 额度消耗（`dsh-quota-meter`）：`>=0.3.0-rc.2 <0.3.1-0` —— 在 `0.3.0-rc.2` 上验证 Host 路由、Host 账本持久化、旧浏览器账本迁移、账号分桶与 `conversation.composer.dock` 槽位；1.1.0 起账本落 Host，依赖 `connection.fetch` 路由、`sessions` / `deepseekAccount` 服务与可写数据目录
 - 这是"同一补丁线内向后兼容"的声明，**不等于**窗口里每个版本都逐个验过；DSH 每跨一条补丁线，先在新版本上把插件跑一遍，再放宽上界并发布
 - 历史：包括额度消耗在内的五个既有插件，1.1.0 之前写的是 `>=0.2.2-0 <0.3.0`，覆盖了整个 0.2.x 线（含从未运行的 `0.2.2-0`、`0.2.2-rc.4` 以及未来的 `0.2.3+`），与实际验证不符，已统一收紧
 
 ## dsh-project-workbench（项目工作台）
+
+### 1.2.0 — 2026-12-18
+
+- **文档附件上传**：项目文档支持上传原始文件，保存到各项目文件夹的 `documents/` 子目录；每条记录最多一个附件，记录原始文件名、MIME 类型、大小与上传时间；单文件上限 25 MB，空文件与超大文件会被拒绝；也可以继续登记外部 http(s) 链接
+- **下载与在线预览**：支持下载附件（保留原始文件名）以及工作台内预览：PDF（iframe + 新标签页打开）、常见栅格图片（PNG / JPEG / GIF / WebP / BMP / AVIF）和 512 KB 内的文本类文件；Office、压缩包、SVG 等其余格式提示下载后查看；预览类型以实际响应 MIME 为准
+- **替换与移除**：文档卡片可替换附件、移除附件；移除附件保留文档元数据并删除原文件；删除文档记录也会删除其附件；替换/移除/删除均有确认或明确操作反馈，旧文件仅在新元数据保存成功后删除
+- **一致性与恢复**：附件操作在保存元数据前确认项目文件夹可用；上传完成后重新读取当前文档，避免并发编辑被旧快照覆盖；旧文件清理待办写入本地日志并在后续保存成功时重试，清理失败会在面板持续提示
+- **归档与导入/导出**：删除项目、导入覆盖或恢复演示数据时，`documents/` 随项目文件夹一起进入 `_archive`；JSON 导出/导入不包含附件原文件，导入会先剥离旧附件元数据后再校验，避免失效附件阻塞导入
+- **安全**：Host 用安全 ASCII 存储名保存附件，原始文件名仅作展示；附件目录与文件拒绝符号链接、路径越界和空/超大文件；下载默认 `Content-Disposition: attachment`，仅 PDF 与安全栅格图片允许 `inline=1`；预览按实际响应 MIME 渲染
+- **验证**：新增 Host 附件存储/路由/安全测试、客户端 API 与预览辅助测试，以及客户端存储 API 对 Host 路由的集成测试（共 12 个测试文件、122 个测试）；`tsc --noEmit` 与 `npm run build` 通过
 
 ### 1.1.0 — 2026-12-17
 
