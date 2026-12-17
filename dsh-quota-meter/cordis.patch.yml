@@ -1,3 +1,5 @@
 - insert:
     - id: quota-meter
       name: '@lieakks/dsh-quota-meter'
+      config:
+        ledgerPath: !!js dshPath('data', 'quota-meter', 'ledger.json')

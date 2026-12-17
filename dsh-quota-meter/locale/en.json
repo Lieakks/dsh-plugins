@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Quota Meter",
-    "description": "Shows how much credit the current session has used since its first message, refreshing while a task runs."
+    "description": "Shows how much credit the current session has used; the ledger lives on the Host, stays consistent across tabs and browsers, and refreshes while a task runs."
   }
 }

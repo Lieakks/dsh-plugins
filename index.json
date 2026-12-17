@@ -117,8 +117,8 @@
       "name": "@lieakks/dsh-quota-meter",
       "title": { "en": "Quota meter", "zh": "额度消耗" },
       "description": {
-        "en": "Shows per-session credit consumption below the composer, attributed to the sessions that were running.",
-        "zh": "输入框下方显示本会话已用额度，按期间运行过的会话分摊余额下降。"
+        "en": "Shows per-session credit consumption below the composer, with one durable Host-side ledger shared across tabs and browsers.",
+        "zh": "输入框下方显示本会话已用额度；账本由 Host 持久保存，跨标签页与浏览器一致，并按运行期间分摊余额下降。"
       },
       "author": "Lieakks",
       "icon": "https://raw.githubusercontent.com/Lieakks/dsh-plugins/main/dsh-quota-meter/icon.svg",
@@ -130,10 +130,10 @@
       },
       "versions": [
         {
-          "version": "1.0.3",
-          "publishTimestamp": 1797103052,
+          "version": "1.1.0",
+          "publishTimestamp": 1797522278,
           "source": { "type": "npm", "registry": "https://registry.npmjs.org/" },
-          "engines": { "dsh": ">=0.2.2-rc.5 <0.3.1-0" }
+          "engines": { "dsh": ">=0.3.0-rc.2 <0.3.1-0" }
         }
       ]
     },
