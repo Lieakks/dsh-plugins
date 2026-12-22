@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import {
   Download,
   ExternalLink,
@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { Avatar } from '../components/Avatar';
@@ -57,10 +58,13 @@ export function DocumentsView() {
   const [query, setQuery] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ProjectDocument | null>(null);
+  const [initialFile, setInitialFile] = useState<File | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProjectDocument | null>(null);
   const [removeAttachmentTarget, setRemoveAttachmentTarget] = useState<ProjectDocument | null>(null);
   const [previewDocument, setPreviewDocument] = useState<ProjectDocument | null>(null);
   const [busyDocumentId, setBusyDocumentId] = useState<string | null>(null);
+  const [dragOverDocId, setDragOverDocId] = useState<string | null>(null);
+  const [pageDragOver, setPageDragOver] = useState(false);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const attachmentTargetRef = useRef<ProjectDocument | null>(null);
@@ -109,13 +113,15 @@ export function DocumentsView() {
 
   const hasDocs = sorted.length > 0;
 
-  function openCreate() {
+  function openCreate(droppedFile: File | null = null) {
     setEditing(null);
+    setInitialFile(droppedFile);
     setFormOpen(true);
   }
 
   function openEdit(document: ProjectDocument) {
     setEditing(document);
+    setInitialFile(null);
     setFormOpen(true);
   }
 
@@ -178,12 +184,7 @@ export function DocumentsView() {
     attachmentInputRef.current?.click();
   }
 
-  async function handleAttachmentFile(event: ChangeEvent<HTMLInputElement>) {
-    const target = attachmentTargetRef.current;
-    attachmentTargetRef.current = null;
-    const file = event.target.files?.[0] ?? null;
-    event.target.value = '';
-    if (!target || !file) return;
+  async function uploadFileToDocument(target: ProjectDocument, file: File) {
     if (file.size === 0) {
       toast.error('不能上传空文件');
       return;
@@ -203,6 +204,58 @@ export function DocumentsView() {
     }
   }
 
+  async function handleAttachmentFile(event: ChangeEvent<HTMLInputElement>) {
+    const target = attachmentTargetRef.current;
+    attachmentTargetRef.current = null;
+    const file = event.target.files?.[0] ?? null;
+    event.target.value = '';
+    if (!target || !file) return;
+    await uploadFileToDocument(target, file);
+  }
+
+  function handlePageDragOver(event: DragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    if (!pageDragOver) setPageDragOver(true);
+  }
+
+  function handlePageDragLeave(event: DragEvent<HTMLDivElement>) {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setPageDragOver(false);
+    }
+  }
+
+  function handlePageDrop(event: DragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    setPageDragOver(false);
+    setDragOverDocId(null);
+    if (storageMode !== 'filesystem') {
+      toast.error('文件存储暂不可用，无法上传附件');
+      return;
+    }
+    const dropped = event.dataTransfer.files?.[0] ?? null;
+    if (!dropped) return;
+    openCreate(dropped);
+  }
+
+  function handleCardDrop(event: DragEvent<HTMLElement>, target: ProjectDocument) {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDragOverDocId(null);
+    setPageDragOver(false);
+    if (storageMode !== 'filesystem') {
+      toast.error('文件存储暂不可用，无法上传附件');
+      return;
+    }
+    if (busyDocumentId !== null) return;
+    const dropped = event.dataTransfer.files?.[0] ?? null;
+    if (!dropped) return;
+    void uploadFileToDocument(target, dropped);
+  }
+
   async function handleRemoveAttachment() {
     if (!removeAttachmentTarget) return;
     const target = removeAttachmentTarget;
@@ -218,7 +271,18 @@ export function DocumentsView() {
   }
 
   return (
-    <div className="htw-page htw-documents-page">
+    <div
+      className={`htw-page htw-documents-page${pageDragOver ? ' htw-is-dragover' : ''}`}
+      onDragOver={handlePageDragOver}
+      onDragLeave={handlePageDragLeave}
+      onDrop={handlePageDrop}
+    >
+      {pageDragOver && !dragOverDocId ? (
+        <div className="htw-doc-page-dropbar" role="status">
+          <Upload size={15} aria-hidden="true" />
+          <span>松开文件即可登记为新文档（拖到具体文档卡片上可上传/替换附件）</span>
+        </div>
+      ) : null}
       <div className="htw-doc-toolbar">
         <div className="htw-filter-pills" role="group" aria-label="按文档状态筛选">
           {STATUS_FILTERS.map((item) => (
@@ -248,7 +312,7 @@ export function DocumentsView() {
               </button>
             ) : null}
           </div>
-          <button ref={addButtonRef} type="button" className="htw-btn htw-btn-primary" onClick={openCreate}>
+          <button ref={addButtonRef} type="button" className="htw-btn htw-btn-primary" onClick={() => openCreate()}>
             <Plus size={16} />
             登记文档
           </button>
@@ -262,7 +326,7 @@ export function DocumentsView() {
             title="还没有文档记录"
             description="把需求、方案、计划、会议纪要与验收材料登记进来，让团队随时找到最新依据。"
             action={
-              <button type="button" className="htw-btn htw-btn-primary" onClick={openCreate}>
+              <button type="button" className="htw-btn htw-btn-primary" onClick={() => openCreate()}>
                 <Plus size={16} />
                 登记第一份文档
               </button>
@@ -298,7 +362,34 @@ export function DocumentsView() {
               ? documentPreviewKind(document.attachment)
               : null;
             return (
-            <article className="htw-card htw-doc-card" key={document.id}>
+            <article
+              className={`htw-card htw-doc-card${dragOverDocId === document.id ? ' htw-is-dragover' : ''}`}
+              key={document.id}
+              onDragEnter={(event) => {
+                if (!event.dataTransfer.types.includes('Files')) return;
+                event.preventDefault();
+                setDragOverDocId(document.id);
+              }}
+              onDragOver={(event) => {
+                if (!event.dataTransfer.types.includes('Files')) return;
+                event.preventDefault();
+                event.stopPropagation();
+                event.dataTransfer.dropEffect = 'copy';
+                if (dragOverDocId !== document.id) setDragOverDocId(document.id);
+              }}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  setDragOverDocId((current) => (current === document.id ? null : current));
+                }
+              }}
+              onDrop={(event) => handleCardDrop(event, document)}
+            >
+              {dragOverDocId === document.id ? (
+                <div className="htw-doc-drop-overlay" aria-hidden="true">
+                  <Upload size={18} />
+                  <span>{document.attachment ? '松开替换附件' : '松开上传附件'}</span>
+                </div>
+              ) : null}
               <div className="htw-doc-card-top">
                 <span className="htw-doc-type">
                   <span className={`htw-doc-type-icon htw-type-${document.type}`} aria-hidden="true">
@@ -463,7 +554,15 @@ export function DocumentsView() {
         aria-hidden="true"
         onChange={(event) => void handleAttachmentFile(event)}
       />
-      <DocumentFormModal open={formOpen} onClose={() => setFormOpen(false)} document={editing} />
+      <DocumentFormModal
+        open={formOpen}
+        onClose={() => {
+          setFormOpen(false);
+          setInitialFile(null);
+        }}
+        document={editing}
+        initialFile={initialFile}
+      />
       {previewDocument ? (
         <DocumentPreviewModal
           open

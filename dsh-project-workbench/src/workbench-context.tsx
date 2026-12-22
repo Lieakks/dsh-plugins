@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import type { StoredGanttZoom } from './lib/local-cache';
 import type { Project } from './types';
 
 export type WorkbenchView = 'overview' | 'progress' | 'milestones' | 'risks' | 'documents' | 'relations';
@@ -8,6 +9,14 @@ export interface WorkbenchChrome {
   setView: (view: WorkbenchView) => void;
   openProjectForm: (project?: Project | null) => void;
   openSettings: () => void;
+  wideLayout: boolean;
+  toggleWideLayout: () => void;
+  ganttZoom: StoredGanttZoom;
+  setGanttZoom: (zoom: StoredGanttZoom) => void;
+  overviewGanttOpen: boolean;
+  setOverviewGanttOpen: (open: boolean) => void;
+  focusMode: boolean;
+  setFocusMode: (enabled: boolean) => void;
 }
 
 export const WorkbenchChromeContext = createContext<WorkbenchChrome | null>(null);

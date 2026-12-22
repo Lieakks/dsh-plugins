@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import {
   CalendarDays,
   Flag,
+  ListTodo,
   Pencil,
   Plus,
   Search,
@@ -13,7 +14,8 @@ import { Avatar } from '../components/Avatar';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EmptyState } from '../components/EmptyState';
 import { RiskFormModal } from '../components/RiskFormModal';
-import { RiskLevelLegend, RiskMatrix } from '../components/RiskMatrix';
+import { RiskLevelLegend, RiskMatrix, type RiskMatrixCell } from '../components/RiskMatrix';
+import { TodoFormModal } from '../components/TodoFormModal';
 import { useToast } from '../components/Toast';
 import {
   RISK_CATEGORY_LABELS,
@@ -25,7 +27,7 @@ import {
 import { formatMonthDay } from '../lib/format';
 import { activeRisks, riskLevel, riskScore } from '../lib/project';
 import { useWorkspace } from '../store/WorkspaceContext';
-import type { Risk, RiskLevel, RiskStatus } from '../types';
+import type { Risk, RiskLevel, RiskStatus, TodoInput } from '../types';
 
 type LevelFilter = 'all' | RiskLevel;
 type StatusFilter = 'all' | RiskStatus;
@@ -35,10 +37,13 @@ export function RisksView() {
   const toast = useToast();
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [selectedCell, setSelectedCell] = useState<RiskMatrixCell | null>(null);
   const [query, setQuery] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Risk | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Risk | null>(null);
+  const [todoDraft, setTodoDraft] = useState<Partial<TodoInput> | null>(null);
+  const [todoModalOpen, setTodoModalOpen] = useState(false);
   const addButtonRef = useRef<HTMLButtonElement>(null);
 
   const derived = useMemo(() => {
@@ -59,6 +64,15 @@ export function RisksView() {
     if (!derived) return [];
     const keyword = query.trim().toLowerCase();
     return derived.risks.filter((risk) => {
+      if (selectedCell) {
+        if (risk.status === 'closed') return false;
+        if (
+          risk.probability !== selectedCell.probability ||
+          risk.impact !== selectedCell.impact
+        ) {
+          return false;
+        }
+      }
       if (levelFilter !== 'all' && riskLevel(risk) !== levelFilter) return false;
       if (statusFilter !== 'all' && risk.status !== statusFilter) return false;
       if (!keyword) return true;
@@ -73,7 +87,7 @@ export function RisksView() {
         .toLowerCase()
         .includes(keyword);
     });
-  }, [derived, levelFilter, query, statusFilter]);
+  }, [derived, levelFilter, query, selectedCell, statusFilter]);
 
   if (!project || !derived) return null;
 
@@ -101,6 +115,7 @@ export function RisksView() {
   function clearFilters() {
     setLevelFilter('all');
     setStatusFilter('all');
+    setSelectedCell(null);
     setQuery('');
   }
 
@@ -111,11 +126,15 @@ export function RisksView() {
           <div className="htw-card-head">
             <div>
               <h2>风险矩阵</h2>
-              <p>仅统计未关闭风险 · 风险值 = 发生概率 × 影响程度</p>
+              <p>仅统计未关闭风险 · 点击格子可筛选对应风险</p>
             </div>
             <RiskLevelLegend />
           </div>
-          <RiskMatrix risks={project.risks} />
+          <RiskMatrix
+            risks={project.risks}
+            selectedCell={selectedCell}
+            onSelectCell={setSelectedCell}
+          />
         </section>
 
         <section className="htw-card htw-risk-priority-card">
@@ -203,6 +222,17 @@ export function RisksView() {
             ))}
           </div>
           <div className="htw-risk-toolbar-right">
+            {selectedCell ? (
+              <button
+                type="button"
+                className="htw-matrix-filter-chip"
+                onClick={() => setSelectedCell(null)}
+                title="清除矩阵格子筛选"
+              >
+                概率 {selectedCell.probability} × 影响 {selectedCell.impact}
+                <X size={12} aria-hidden="true" />
+              </button>
+            ) : null}
             <div className="htw-search-box">
               <Search size={16} aria-hidden="true" />
               <input aria-label="搜索风险"
@@ -303,6 +333,26 @@ export function RisksView() {
                     <button
                       type="button"
                       className="htw-icon-btn"
+                      aria-label={`将风险「${risk.title}」加入待办`}
+                      title="加入待办"
+                      onClick={() => {
+                        const score = riskScore(risk);
+                        setTodoDraft({
+                          title: `应对风险：${risk.title}`,
+                          priority: score >= 10 ? 'high' : score >= 5 ? 'medium' : 'low',
+                          owner: risk.owner,
+                          dueDate: risk.dueDate,
+                          milestoneId: risk.milestoneId,
+                          note: risk.response || undefined,
+                        });
+                        setTodoModalOpen(true);
+                      }}
+                    >
+                      <ListTodo size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      className="htw-icon-btn"
                       aria-label={`编辑风险：${risk.title}`}
                       title="编辑风险"
                       onClick={() => openEdit(risk)}
@@ -327,6 +377,14 @@ export function RisksView() {
       </section>
 
       <RiskFormModal open={formOpen} onClose={() => setFormOpen(false)} risk={editing} />
+      <TodoFormModal
+        open={todoModalOpen}
+        initialDraft={todoDraft}
+        onClose={() => {
+          setTodoModalOpen(false);
+          setTodoDraft(null);
+        }}
+      />
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title="删除风险记录"

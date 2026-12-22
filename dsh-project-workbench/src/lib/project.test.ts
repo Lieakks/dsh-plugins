@@ -1,19 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import type { Milestone, Project, Risk } from '../types';
+import type { Milestone, Project, Risk, TodoItem } from '../types';
 import {
   applyMilestonePatch,
   computeProgress,
+  computeSubtreeDateBounds,
   defaultNewMilestoneDates,
   forecastCompletion,
   milestoneAttention,
   milestoneSubtreeIds,
   normalizeMilestone,
   normalizeMilestoneTree,
+  parentDateMismatch,
   plannedProgress,
+  projectCounts,
   recordSnapshot,
   riskLevelForScore,
   riskScore,
+  sortTodos,
   statusForProgress,
+  todoAttention,
 } from './project';
 import { addDays, todayISO } from './format';
 
@@ -48,6 +53,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     risks: [],
     documents: [],
     stakeholders: [],
+    todos: [],
     snapshots: [],
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
@@ -304,5 +310,105 @@ describe('milestone reparenting', () => {
     expect(updated.find((milestone) => milestone.id === 'p')?.parentId).toBeUndefined();
     const moved = applyMilestonePatch(updated, 'g', { parentId: 'p' });
     expect(moved.find((milestone) => milestone.id === 'g')?.parentId).toBe('p');
+  });
+});
+
+describe('project todos helpers', () => {
+  function makeTodo(overrides: Partial<TodoItem> = {}): TodoItem {
+    return {
+      id: 'td-1',
+      title: '待办',
+      completed: false,
+      priority: 'medium',
+      owner: '林知夏',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      ...overrides,
+    };
+  }
+
+  it('detects overdue and due-today todos only when incomplete', () => {
+    expect(todoAttention(makeTodo({ dueDate: '2026-01-01' }), '2026-01-04')).toEqual({
+      overdue: true,
+      overdueDays: 3,
+      dueToday: false,
+    });
+    expect(todoAttention(makeTodo({ dueDate: '2026-01-04' }), '2026-01-04')).toEqual({
+      overdue: false,
+      overdueDays: 0,
+      dueToday: true,
+    });
+    expect(todoAttention(makeTodo({ dueDate: '2026-01-01', completed: true }), '2026-01-04')).toEqual({
+      overdue: false,
+      overdueDays: 0,
+      dueToday: false,
+    });
+  });
+
+  it('sorts incomplete todos by priority, due date, then newest created first', () => {
+    const sorted = sortTodos([
+      makeTodo({ id: 'done', completed: true, completedAt: '2026-01-02T00:00:00.000Z' }),
+      makeTodo({ id: 'low', priority: 'low', dueDate: '2026-01-02' }),
+      makeTodo({ id: 'high-late', priority: 'high', dueDate: '2026-01-10' }),
+      makeTodo({ id: 'high-early', priority: 'high', dueDate: '2026-01-03' }),
+      makeTodo({ id: 'med-new', priority: 'medium', createdAt: '2026-01-05T00:00:00.000Z' }),
+      makeTodo({ id: 'med-old', priority: 'medium', createdAt: '2026-01-01T00:00:00.000Z' }),
+    ]);
+    expect(sorted.map((todo) => todo.id)).toEqual([
+      'high-early',
+      'high-late',
+      'med-new',
+      'med-old',
+      'low',
+      'done',
+    ]);
+  });
+
+  it('includes todo counts in projectCounts', () => {
+    const project = makeProject({
+      todos: [
+        makeTodo({ id: 'a', dueDate: addDays(todayISO(), -2) }),
+        makeTodo({ id: 'b', dueDate: addDays(todayISO(), 2) }),
+        makeTodo({ id: 'c', completed: true }),
+      ],
+    });
+    const counts = projectCounts(project);
+    expect(counts.pendingTodos).toBe(2);
+    expect(counts.overdueTodos).toBe(1);
+    expect(counts.completedTodos).toBe(1);
+  });
+});
+
+describe('parent subtree date bounds', () => {
+  it('computes child envelope and reports when parent dates do not enclose descendants', () => {
+    const p = makeProject({
+      startDate: '2026-01-01',
+      endDate: '2026-03-31',
+      milestones: [
+        makeMilestone({ id: 'parent', startDate: '2026-01-10', dueDate: '2026-02-10' }),
+        makeMilestone({ id: 'child-early', parentId: 'parent', startDate: '2026-01-02', dueDate: '2026-01-20' }),
+        makeMilestone({ id: 'child-late', parentId: 'parent', startDate: '2026-01-15', dueDate: '2026-02-25' }),
+      ],
+    });
+    expect(computeSubtreeDateBounds(p, 'parent')).toEqual({
+      minStart: '2026-01-02',
+      maxDue: '2026-02-25',
+    });
+    expect(parentDateMismatch(p, 'parent')).toEqual({
+      minStart: '2026-01-02',
+      maxDue: '2026-02-25',
+      needsStart: true,
+      needsEnd: true,
+    });
+
+    const enclosed = makeProject({
+      startDate: '2026-01-01',
+      endDate: '2026-03-31',
+      milestones: [
+        makeMilestone({ id: 'parent', startDate: '2026-01-01', dueDate: '2026-03-01' }),
+        makeMilestone({ id: 'child', parentId: 'parent', startDate: '2026-01-05', dueDate: '2026-02-20' }),
+      ],
+    });
+    expect(parentDateMismatch(enclosed, 'parent')).toBeNull();
   });
 });

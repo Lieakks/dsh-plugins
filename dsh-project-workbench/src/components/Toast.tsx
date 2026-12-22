@@ -1,19 +1,39 @@
-import { createContext, useCallback, useContext, useMemo, useState, type PropsWithChildren } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PropsWithChildren,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 
 type ToastTone = 'success' | 'error' | 'info';
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+export interface ToastOptions {
+  action?: ToastAction;
+  durationMs?: number;
+}
+
 interface ToastItem {
   id: number;
   message: string;
   tone: ToastTone;
+  action?: ToastAction;
 }
 
 interface ToastApi {
-  success: (message: string) => void;
-  error: (message: string) => void;
-  info: (message: string) => void;
+  success: (message: string, options?: ToastOptions) => void;
+  error: (message: string, options?: ToastOptions) => void;
+  info: (message: string, options?: ToastOptions) => void;
 }
 
 const ToastContext = createContext<ToastApi | null>(null);
@@ -26,25 +46,44 @@ const TONE_ICONS = {
 
 export function ToastProvider({ children }: PropsWithChildren) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const timersRef = useRef<Map<number, number>>(new Map());
 
   const dismiss = useCallback((id: number) => {
+    const timer = timersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timersRef.current.delete(id);
+    }
     setToasts((previous) => previous.filter((toast) => toast.id !== id));
   }, []);
 
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
   const push = useCallback(
-    (message: string, tone: ToastTone) => {
+    (message: string, tone: ToastTone, options?: ToastOptions) => {
       const id = Date.now() + Math.random();
-      setToasts((previous) => [...previous.slice(-2), { id, message, tone }]);
-      window.setTimeout(() => dismiss(id), 3600);
+      const duration = options?.durationMs ?? (options?.action ? 5500 : 3600);
+      setToasts((previous) => {
+        const trimmed = previous.slice(-2);
+        return [...trimmed, { id, message, tone, action: options?.action }];
+      });
+      const timer = window.setTimeout(() => dismiss(id), duration);
+      timersRef.current.set(id, timer);
     },
     [dismiss],
   );
 
   const api = useMemo<ToastApi>(
     () => ({
-      success: (message) => push(message, 'success'),
-      error: (message) => push(message, 'error'),
-      info: (message) => push(message, 'info'),
+      success: (message, options) => push(message, 'success', options),
+      error: (message, options) => push(message, 'error', options),
+      info: (message, options) => push(message, 'info', options),
     }),
     [push],
   );
@@ -64,6 +103,19 @@ export function ToastProvider({ children }: PropsWithChildren) {
               >
                 <Icon size={18} strokeWidth={2.2} />
                 <span>{toast.message}</span>
+                {toast.action ? (
+                  <button
+                    type="button"
+                    className="htw-toast-action"
+                    onClick={() => {
+                      const action = toast.action;
+                      dismiss(toast.id);
+                      action?.onClick();
+                    }}
+                  >
+                    {toast.action.label}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="htw-toast-dismiss"

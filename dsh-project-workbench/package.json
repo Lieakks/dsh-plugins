@@ -1,8 +1,8 @@
 {
   "name": "@lieakks/dsh-project-workbench",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "license": "MIT",
-  "description": "A local project management workbench for DSH: hierarchical milestones with rollups, progress tracking and Gantt, document records with original-file attachments, a 5×5 risk matrix, stakeholder relations, and folder-based Host storage.",
+  "description": "A local project management workbench for DSH: full-width mode, overview interactive Gantt with drag reschedule and inline progress, project todos with undo, global focus view, hierarchical milestones, document attachments with drag-drop/paste, interactive 5×5 risk matrix, stakeholder map, and conflict-safe Host folder storage.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Lieakks/dsh-plugins.git",
@@ -19,7 +19,9 @@
     "risk",
     "stakeholder",
     "hierarchy",
-    "attachments"
+    "attachments",
+    "todos",
+    "focus"
   ],
   "publishConfig": {
     "access": "public"

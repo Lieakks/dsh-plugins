@@ -7,6 +7,7 @@ import {
   loadWorkspaceState,
   saveWorkspaceState,
   uploadDocumentFile,
+  WorkspaceConflictError,
   WORKSPACE_SAVE_ROUTE,
   WORKSPACE_STATE_ROUTE,
 } from './storage';
@@ -144,5 +145,51 @@ describe('document attachment client', () => {
     fetchMock.mockResolvedValueOnce(response(200, { ok: true, attachment: { ...attachment, storedName: '../x' } }));
     const file = new File(['x'], 'a.pdf', { type: 'application/pdf' });
     await expect(uploadDocumentFile('p-1', 'doc_1', file)).rejects.toThrow(/无效的附件文件名/);
+  });
+
+  it('forwards revision metadata and throws WorkspaceConflictError on HTTP 409', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      response(200, {
+        initialized: true,
+        workspace: workspace(),
+        revision: 'rev-1',
+        storage: { root: '/tmp/projects', folders: {}, warnings: [] },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const loaded = await loadWorkspaceState();
+    expect(loaded.revision).toBe('rev-1');
+
+    fetchMock.mockResolvedValueOnce(
+      response(409, {
+        code: 'revision-conflict',
+        message: '数据已在外部修改',
+        currentRevision: 'rev-2',
+      }),
+    );
+    await expect(
+      saveWorkspaceState(workspace(), [], { expectedRevision: 'rev-1' }),
+    ).rejects.toBeInstanceOf(WorkspaceConflictError);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+      data: workspace(),
+      removedProjectIds: [],
+      expectedRevision: 'rev-1',
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      response(200, {
+        ok: true,
+        revision: 'rev-3',
+        storage: { root: '/tmp/projects', folders: {}, warnings: [] },
+      }),
+    );
+    const saved = await saveWorkspaceState(workspace(), [], { expectedRevision: 'rev-1', force: true });
+    expect(saved.revision).toBe('rev-3');
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({
+      data: workspace(),
+      removedProjectIds: [],
+      expectedRevision: 'rev-1',
+      force: true,
+    });
   });
 });

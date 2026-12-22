@@ -1,16 +1,20 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   AlertTriangle,
   Briefcase,
   Check,
   ChevronDown,
+  Compass,
   Download,
   FileText,
   Flag,
   LayoutDashboard,
   LoaderCircle,
+  Maximize2,
+  Minimize2,
   Pencil,
   Plus,
+  RefreshCw,
   Settings2,
   ShieldAlert,
   TrendingUp,
@@ -19,6 +23,13 @@ import {
 } from 'lucide-react';
 import { PROJECT_STATUS_LABELS } from './constants';
 import { todayISO } from './lib/format';
+import {
+  readWorkbenchPrefs,
+  writeWorkbenchPrefs,
+  type StoredGanttZoom,
+  type WorkbenchPrefs,
+} from './lib/local-cache';
+import { milestoneAttention, todoAttention } from './lib/project';
 import { ProjectFormModal } from './components/ProjectFormModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ToastProvider } from './components/Toast';
@@ -26,6 +37,7 @@ import { useWorkspace } from './store/WorkspaceContext';
 import type { Project } from './types';
 import { WorkbenchChromeContext, useWorkbenchChrome, type WorkbenchChrome, type WorkbenchView } from './workbench-context';
 import { DocumentsView } from './views/DocumentsView';
+import { FocusView } from './views/FocusView';
 import { MilestonesView } from './views/MilestonesView';
 import { OverviewView } from './views/OverviewView';
 import { ProgressView } from './views/ProgressView';
@@ -126,6 +138,7 @@ function ProjectSwitcher({ activeProject, t }: { activeProject: Project; t?: Tra
                 className={`htw-switcher-item ${selected ? 'htw-is-active' : ''}`}
                 onClick={() => {
                   setActiveProject(project.id);
+                  chrome.setFocusMode(false);
                   setOpen(false);
                   triggerRef.current?.focus();
                 }}
@@ -189,6 +202,7 @@ function NoProject({ onCreate }: { onCreate: () => void }) {
 
 export function WorkbenchPanel({ t }: WorkbenchPanelProps) {
   const {
+    data,
     activeProject,
     loading,
     storageStatus,
@@ -196,18 +210,80 @@ export function WorkbenchPanel({ t }: WorkbenchPanelProps) {
     storageWarnings,
     storageNotice,
     saveError,
+    storageConflict,
     dismissStorageNotice,
     retrySave,
+    reloadFromStorage,
+    forceSaveOverwrite,
   } = useWorkspace();
   const [view, setView] = useState<WorkbenchView>('overview');
+  const [focusMode, setFocusMode] = useState(false);
+  const [reloadingConflict, setReloadingConflict] = useState(false);
   const [projectForm, setProjectForm] = useState<{ open: boolean; project: Project | null }>({
     open: false,
     project: null,
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [prefs, setPrefs] = useState<WorkbenchPrefs>(() => {
+    try {
+      return typeof window !== 'undefined'
+        ? readWorkbenchPrefs(window.localStorage)
+        : { wideLayout: false, ganttZoom: 'fit', overviewGanttOpen: true };
+    } catch {
+      return { wideLayout: false, ganttZoom: 'fit', overviewGanttOpen: true };
+    }
+  });
+  const { wideLayout, ganttZoom, overviewGanttOpen } = prefs;
   const scrollRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const newProjectButtonRef = useRef<HTMLButtonElement>(null);
+
+  const updatePrefs = useCallback((patch: Partial<WorkbenchPrefs>) => {
+    setPrefs((previous) => {
+      const next: WorkbenchPrefs = { ...previous, ...patch };
+      try {
+        writeWorkbenchPrefs(window.localStorage, next);
+      } catch {
+        // Ignore unavailable localStorage.
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleWideLayout = useCallback(() => {
+    setPrefs((previous) => {
+      const next: WorkbenchPrefs = { ...previous, wideLayout: !previous.wideLayout };
+      try {
+        writeWorkbenchPrefs(window.localStorage, next);
+      } catch {
+        // Ignore unavailable localStorage.
+      }
+      return next;
+    });
+  }, []);
+
+  const setGanttZoom = useCallback(
+    (zoom: StoredGanttZoom) => updatePrefs({ ganttZoom: zoom }),
+    [updatePrefs],
+  );
+
+  const setOverviewGanttOpen = useCallback(
+    (open: boolean) => updatePrefs({ overviewGanttOpen: open }),
+    [updatePrefs],
+  );
+
+  const totalOverdueCount = useMemo(() => {
+    let count = 0;
+    for (const project of data.projects) {
+      for (const milestone of project.milestones) {
+        if (milestoneAttention(milestone).overdue) count += 1;
+      }
+      for (const todo of project.todos ?? []) {
+        if (todoAttention(todo).overdue) count += 1;
+      }
+    }
+    return count;
+  }, [data.projects]);
 
   const chrome = useMemo<WorkbenchChrome>(
     () => ({
@@ -215,13 +291,77 @@ export function WorkbenchPanel({ t }: WorkbenchPanelProps) {
       setView,
       openProjectForm: (project) => setProjectForm({ open: true, project: project ?? null }),
       openSettings: () => setSettingsOpen(true),
+      wideLayout,
+      toggleWideLayout,
+      ganttZoom,
+      setGanttZoom,
+      overviewGanttOpen,
+      setOverviewGanttOpen,
+      focusMode,
+      setFocusMode,
     }),
-    [view],
+    [view, wideLayout, toggleWideLayout, ganttZoom, setGanttZoom, overviewGanttOpen, setOverviewGanttOpen, focusMode],
   );
+
+  // Global keyboard shortcuts when no input or dialog is active.
+  useEffect(() => {
+    function handleKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === 'w') {
+        event.preventDefault();
+        toggleWideLayout();
+        return;
+      }
+      if (key === 'g') {
+        event.preventDefault();
+        setFocusMode((value) => !value);
+        return;
+      }
+      if (event.key === '/') {
+        const searchInput = document.querySelector(
+          '.htw-root .htw-search-box input, .htw-root .htw-todo-input',
+        ) as HTMLInputElement | null;
+        if (searchInput) {
+          event.preventDefault();
+          searchInput.focus();
+        }
+        return;
+      }
+      const tabIndex = Number(event.key) - 1;
+      if (tabIndex >= 0 && tabIndex < TABS.length && event.key === String(tabIndex + 1)) {
+        event.preventDefault();
+        setFocusMode(false);
+        setView(TABS[tabIndex].id);
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [toggleWideLayout]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
-  }, [view, activeProject?.id]);
+  }, [view, activeProject?.id, focusMode]);
+
+  async function handleReloadConflict() {
+    setReloadingConflict(true);
+    try {
+      await reloadFromStorage();
+    } finally {
+      setReloadingConflict(false);
+    }
+  }
 
   function downloadUnreadableBackup() {
     if (!storageNotice?.raw) return;
@@ -284,7 +424,7 @@ export function WorkbenchPanel({ t }: WorkbenchPanelProps) {
   if (loading) {
     return (
       <ToastProvider>
-        <div className="htw-root">
+        <div className={`htw-root${wideLayout ? ' htw-is-wide' : ''}`}>
           <div className="htw-scroll">
             <div className="htw-content">
               <header className="htw-header" data-window-drag>
@@ -323,7 +463,7 @@ export function WorkbenchPanel({ t }: WorkbenchPanelProps) {
   return (
     <ToastProvider>
       <WorkbenchChromeContext.Provider value={chrome}>
-        <div className="htw-root">
+        <div className={`htw-root${wideLayout ? ' htw-is-wide' : ''}`}>
           <div className="htw-scroll" ref={scrollRef}>
             <div className="htw-content">
               <header className="htw-header" data-window-drag>
@@ -334,7 +474,46 @@ export function WorkbenchPanel({ t }: WorkbenchPanelProps) {
                   </span>
                 </div>
                 <div className="htw-header-actions">
+                  {data.projects.length > 0 ? (
+                    <button
+                      type="button"
+                      className={`htw-btn htw-btn-secondary htw-focus-btn${focusMode ? ' htw-is-active' : ''}`}
+                      aria-pressed={focusMode}
+                      title={
+                        focusMode
+                          ? `${resolveLabel(t, 'action.backToProject', '返回项目')} (g)`
+                          : `${resolveLabel(t, 'action.focusView', '全局聚焦')} (g)`
+                      }
+                      onClick={() => setFocusMode((value) => !value)}
+                    >
+                      <Compass size={15} aria-hidden="true" />
+                      <span>{resolveLabel(t, 'action.focusView', '全局聚焦')}</span>
+                      {totalOverdueCount > 0 ? (
+                        <em className="htw-focus-badge" aria-label={`${totalOverdueCount} 项逾期`}>
+                          {totalOverdueCount > 99 ? '99+' : totalOverdueCount}
+                        </em>
+                      ) : null}
+                    </button>
+                  ) : null}
                   {activeProject ? <ProjectSwitcher activeProject={activeProject} t={t} /> : null}
+                  <button
+                    type="button"
+                    className={`htw-icon-button${wideLayout ? ' htw-is-active' : ''}`}
+                    aria-pressed={wideLayout}
+                    aria-label={resolveLabel(
+                      t,
+                      wideLayout ? 'action.standardLayout' : 'action.wideLayout',
+                      wideLayout ? '恢复居中宽度' : '切换全宽显示',
+                    )}
+                    title={`${resolveLabel(
+                      t,
+                      wideLayout ? 'action.standardLayout' : 'action.wideLayout',
+                      wideLayout ? '恢复居中宽度' : '切换全宽显示',
+                    )} (w)`}
+                    onClick={toggleWideLayout}
+                  >
+                    {wideLayout ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+                  </button>
                   <button
                     type="button"
                     className="htw-icon-button"
@@ -377,7 +556,34 @@ export function WorkbenchPanel({ t }: WorkbenchPanelProps) {
                 </div>
               ) : null}
 
-              {storageNotice ? (
+              {storageConflict ? (
+                <div className="htw-storage-banner htw-is-error htw-is-conflict" role="alert">
+                  <AlertTriangle size={16} aria-hidden="true" />
+                  <div className="htw-storage-banner-copy">
+                    <strong>检测到数据冲突</strong>
+                    <p>{storageConflict.message}</p>
+                    <p>可能另一个标签页或外部程序刚更新了项目文件夹。请选择加载最新版本，或确认以当前内容覆盖保存。</p>
+                  </div>
+                  <div className="htw-storage-banner-actions">
+                    <button
+                      type="button"
+                      className="htw-btn htw-btn-primary htw-btn-sm"
+                      disabled={reloadingConflict}
+                      onClick={() => void handleReloadConflict()}
+                    >
+                      <RefreshCw size={13} className={reloadingConflict ? 'htw-doc-spinner' : undefined} />
+                      重新加载最新数据
+                    </button>
+                    <button
+                      type="button"
+                      className="htw-btn htw-btn-secondary htw-btn-sm"
+                      onClick={forceSaveOverwrite}
+                    >
+                      强制覆盖保存
+                    </button>
+                  </div>
+                </div>
+              ) : storageNotice ? (
                 <div className="htw-storage-banner" role="alert">
                   <AlertTriangle size={16} aria-hidden="true" />
                   <div className="htw-storage-banner-copy">
@@ -439,7 +645,9 @@ export function WorkbenchPanel({ t }: WorkbenchPanelProps) {
                 </div>
               ) : null}
 
-              {activeProject ? (
+              {focusMode && data.projects.length > 0 ? (
+                <FocusView />
+              ) : activeProject ? (
                 <>
                   <div className="htw-tabs" role="tablist" aria-label="工作台模块">
                     {TABS.map((tab, index) => {

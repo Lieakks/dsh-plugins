@@ -26,6 +26,7 @@ import {
 import {
   applyMilestonePatch,
   computeProgress,
+  computeSubtreeDateBounds,
   milestoneSubtreeIds,
   normalizeMilestoneTree,
   recordSnapshot,
@@ -36,6 +37,7 @@ import {
   loadWorkspaceState,
   saveWorkspaceState,
   uploadDocumentFile,
+  WorkspaceConflictError,
 } from '../lib/storage';
 import { parseWorkspace, safeParseWorkspace } from '../lib/validation';
 import { parseLoadedWorkspace } from '../lib/workspace-load';
@@ -52,6 +54,8 @@ import type {
   RiskInput,
   Stakeholder,
   StakeholderInput,
+  TodoInput,
+  TodoItem,
   WorkspaceData,
 } from '../types';
 
@@ -91,8 +95,11 @@ interface WorkspaceContextValue {
   storageWarnings: string[];
   storageNotice: StorageNotice | null;
   saveError: string | null;
+  storageConflict: { message: string } | null;
   dismissStorageNotice: () => void;
   retrySave: () => void;
+  reloadFromStorage: () => Promise<void>;
+  forceSaveOverwrite: () => void;
   setActiveProject: (id: string) => void;
   createProject: (input: ProjectInput) => string;
   updateProject: (id: string, input: ProjectInput) => void;
@@ -100,6 +107,7 @@ interface WorkspaceContextValue {
   addMilestone: (input: MilestoneInput) => void;
   updateMilestone: (id: string, patch: Partial<MilestoneInput>) => void;
   updateMilestoneProgress: (id: string, progress: number) => void;
+  alignParentMilestoneDates: (milestoneId: string) => void;
   deleteMilestone: (id: string) => void;
   addRisk: (input: RiskInput) => void;
   updateRisk: (id: string, patch: Partial<RiskInput>) => void;
@@ -113,6 +121,14 @@ interface WorkspaceContextValue {
   addStakeholder: (input: StakeholderInput) => void;
   updateStakeholder: (id: string, patch: Partial<StakeholderInput>) => void;
   deleteStakeholder: (id: string) => void;
+  addTodo: (input: TodoInput) => void;
+  addTodoToProject: (projectId: string, input: TodoInput) => void;
+  updateTodo: (id: string, patch: Partial<TodoInput>) => void;
+  toggleTodo: (id: string) => void;
+  toggleTodoInProject: (projectId: string, id: string) => void;
+  deleteTodo: (id: string) => void;
+  restoreTodos: (todos: TodoItem[]) => void;
+  clearCompletedTodos: () => void;
   importWorkspace: (value: unknown) => void;
   resetWorkspace: () => void;
 }
@@ -214,6 +230,7 @@ function createProjectRecord(input: ProjectInput, id: string): Project {
     risks: [],
     documents: [],
     stakeholders: [],
+    todos: [],
     snapshots: [{ date: todayISO(), percent: 0 }],
     createdAt: now,
     updatedAt: now,
@@ -241,6 +258,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
   const [storageWarnings, setStorageWarnings] = useState<string[]>([]);
   const [storageNotice, setStorageNotice] = useState<StorageNotice | null>(initial.notice);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [storageConflict, setStorageConflict] = useState<{ message: string } | null>(null);
   const clientWarningsRef = useRef<string[]>([]);
   const recoveryWarningRef = useRef<string | null>(null);
 
@@ -248,6 +266,8 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
   const mountedRef = useRef(true);
   const hydratedRef = useRef(false);
   const lastSavedRef = useRef<string | null>(null);
+  const revisionRef = useRef<string | null | undefined>(undefined);
+  const forceNextSaveRef = useRef(false);
   const removedIdsRef = useRef<Set<string>>(new Set());
   const replaceAllVersionRef = useRef(0);
   const replaceAllAppliedRef = useRef(0);
@@ -291,6 +311,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
         const state = await loadWorkspaceState();
         if (cancelled) return;
         setStorageRoot(state.storage.root);
+        revisionRef.current = state.revision ?? null;
         if (state.initialized) {
           const raw = state.workspace ?? { version: 1, projects: [], activeProjectId: null };
           const loaded = parseLoadedWorkspace(raw, state.storage.folders);
@@ -455,9 +476,17 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     const removed = Array.from(removedIdsRef.current);
     const replaceAllVersion = replaceAllVersionRef.current;
     const replaceAll = replaceAllVersion > replaceAllAppliedRef.current;
+    const force = forceNextSaveRef.current;
+    const expectedRevision = revisionRef.current;
     if (mountedRef.current) setStorageStatus('saving');
     try {
-      const saved = await saveWorkspaceState(snapshot, removed, { replaceAll });
+      const saved = await saveWorkspaceState(snapshot, removed, {
+        replaceAll,
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+        ...(force ? { force: true } : {}),
+      });
+      if (saved.revision !== undefined) revisionRef.current = saved.revision;
+      forceNextSaveRef.current = false;
       const currentIds = new Set(dataRef.current.projects.map((project) => project.id));
       // Keep removals that happened while this request was in flight; drop the ones saved now.
       for (const id of removed) {
@@ -499,6 +528,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
       ]);
       setStorageMode('filesystem');
       setSaveError(null);
+      setStorageConflict(null);
       setStorageStatus(snapshotIsCurrent ? 'saved' : 'saving');
       // Never delete a file referenced by an older snapshot that just became the
       // persisted project.json; wait until the snapshot containing the replacement
@@ -508,6 +538,14 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
         void drainPendingAttachmentDeletions();
       }
     } catch (error) {
+      if (error instanceof WorkspaceConflictError) {
+        saveErrorRef.current = error.message;
+        if (!mountedRef.current) return;
+        setStorageStatus('error');
+        setSaveError(error.message);
+        setStorageConflict({ message: error.message });
+        return;
+      }
       const message = `保存项目文件夹失败：${messageOf(error)}`;
       saveErrorRef.current = message;
       if (!mountedRef.current) return;
@@ -541,6 +579,43 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     setSaveError(null);
     setStorageStatus('saving');
     enqueueSave();
+  }
+
+  function forceSaveOverwrite(): void {
+    if (storageMode !== 'filesystem' || !hydratedRef.current) return;
+    forceNextSaveRef.current = true;
+    saveErrorRef.current = null;
+    setSaveError(null);
+    setStorageConflict(null);
+    setStorageStatus('saving');
+    enqueueSave();
+  }
+
+  async function reloadFromStorage(): Promise<void> {
+    const state = await loadWorkspaceState();
+    revisionRef.current = state.revision ?? null;
+    forceNextSaveRef.current = false;
+    setStorageRoot(state.storage.root);
+    const raw = state.workspace ?? { version: 1, projects: [], activeProjectId: null };
+    const loaded = parseLoadedWorkspace(raw, state.storage.folders);
+    const parsed = loaded.workspace;
+    clientWarningsRef.current = loaded.warnings;
+    recoveryWarningRef.current = null;
+    removedIdsRef.current.clear();
+    replaceAllAppliedRef.current = replaceAllVersionRef.current;
+    lastSavedRef.current = serializeWorkspace(parsed);
+    saveErrorRef.current = null;
+    writeLocalCacheMeta(browserStorage(), { dirty: false, replaceAll: false });
+    commitData(parsed);
+    if (!mountedRef.current) return;
+    setStorageFolders(state.storage.folders);
+    setStorageWarnings([...state.storage.warnings, ...loaded.warnings]);
+    setStorageMode('filesystem');
+    setStorageConflict(null);
+    setSaveError(null);
+    setStorageNotice(null);
+    setStorageStatus('saved');
+    void drainPendingAttachmentDeletions();
   }
 
   // Write-through for every edit. The queue keeps requests ordered, and the Host
@@ -655,9 +730,47 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
               ? { ...risk, milestoneId: undefined }
               : risk,
           ),
+          todos: (project.todos ?? []).map((todo) =>
+            todo.milestoneId && removed.has(todo.milestoneId)
+              ? { ...todo, milestoneId: undefined }
+              : todo,
+          ),
         },
         project.milestones.filter((milestone) => !removed.has(milestone.id)),
       );
+    });
+  }
+
+  function alignParentMilestoneDates(milestoneId: string): void {
+    mutateActiveProject((project) => {
+      let nextMilestones = project.milestones;
+      let cursorId: string | undefined = milestoneId;
+      const visited = new Set<string>();
+      const stamp = nowISO();
+      while (cursorId && !visited.has(cursorId)) {
+        visited.add(cursorId);
+        const current = nextMilestones.find((milestone) => milestone.id === cursorId);
+        if (!current) break;
+        const bounds = computeSubtreeDateBounds({ ...project, milestones: nextMilestones }, cursorId);
+        if (bounds) {
+          const currentStart = current.startDate && current.startDate <= current.dueDate ? current.startDate : bounds.minStart;
+          const nextStart = bounds.minStart < currentStart ? bounds.minStart : current.startDate;
+          const nextDue = bounds.maxDue > current.dueDate ? bounds.maxDue : current.dueDate;
+          if (nextStart !== current.startDate || nextDue !== current.dueDate) {
+            nextMilestones = applyMilestonePatch(
+              nextMilestones,
+              cursorId,
+              {
+                ...(nextStart ? { startDate: nextStart } : {}),
+                dueDate: nextDue,
+              },
+              stamp,
+            );
+          }
+        }
+        cursorId = current.parentId;
+      }
+      return applyMilestones(project, nextMilestones);
     });
   }
 
@@ -999,6 +1112,130 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     }));
   }
 
+  function addTodoToProject(projectId: string, input: TodoInput): void {
+    const title = input.title.trim();
+    if (!title) return;
+    const now = nowISO();
+    const completed = input.completed === true;
+    const dueDate = input.dueDate?.trim() || undefined;
+    const milestoneId = input.milestoneId?.trim() || undefined;
+    const note = input.note?.trim() || undefined;
+    const todo: TodoItem = {
+      id: uid('td'),
+      title,
+      completed,
+      priority: input.priority,
+      owner: input.owner.trim(),
+      ...(dueDate ? { dueDate } : {}),
+      ...(milestoneId ? { milestoneId } : {}),
+      ...(note ? { note } : {}),
+      createdAt: now,
+      updatedAt: now,
+      ...(completed ? { completedAt: now } : {}),
+    };
+    commitData((previous) => ({
+      ...previous,
+      projects: previous.projects.map((project) =>
+        project.id === projectId
+          ? { ...project, todos: [...(project.todos ?? []), todo], updatedAt: now }
+          : project,
+      ),
+    }));
+  }
+
+  function addTodo(input: TodoInput): void {
+    const activeId = dataRef.current.activeProjectId;
+    if (!activeId) return;
+    addTodoToProject(activeId, input);
+  }
+
+  function updateTodo(id: string, patch: Partial<TodoInput>): void {
+    const now = nowISO();
+    mutateActiveProject((project) => ({
+      ...project,
+      todos: (project.todos ?? []).map((todo) => {
+        if (todo.id !== id) return todo;
+        const nextTitle = 'title' in patch ? patch.title!.trim() : todo.title;
+        if (!nextTitle) return todo;
+        const nextCompleted = 'completed' in patch ? patch.completed === true : todo.completed;
+        const nextDueDate = 'dueDate' in patch ? patch.dueDate?.trim() || undefined : todo.dueDate;
+        const nextMilestoneId =
+          'milestoneId' in patch ? patch.milestoneId?.trim() || undefined : todo.milestoneId;
+        const nextNote = 'note' in patch ? patch.note?.trim() || undefined : todo.note;
+        const next: TodoItem = {
+          ...todo,
+          title: nextTitle,
+          completed: nextCompleted,
+          priority: 'priority' in patch && patch.priority ? patch.priority : todo.priority,
+          owner: 'owner' in patch ? (patch.owner ?? '').trim() : todo.owner,
+          updatedAt: now,
+        };
+        if (nextDueDate) next.dueDate = nextDueDate;
+        else delete next.dueDate;
+        if (nextMilestoneId) next.milestoneId = nextMilestoneId;
+        else delete next.milestoneId;
+        if (nextNote) next.note = nextNote;
+        else delete next.note;
+        if (nextCompleted) next.completedAt = todo.completedAt ?? now;
+        else delete next.completedAt;
+        return next;
+      }),
+    }));
+  }
+
+  function toggleTodoInProject(projectId: string, id: string): void {
+    const now = nowISO();
+    commitData((previous) => ({
+      ...previous,
+      projects: previous.projects.map((project) => {
+        if (project.id !== projectId) return project;
+        return {
+          ...project,
+          todos: (project.todos ?? []).map((todo) => {
+            if (todo.id !== id) return todo;
+            const nextCompleted = !todo.completed;
+            const next: TodoItem = { ...todo, completed: nextCompleted, updatedAt: now };
+            if (nextCompleted) next.completedAt = now;
+            else delete next.completedAt;
+            return next;
+          }),
+          updatedAt: now,
+        };
+      }),
+    }));
+  }
+
+  function toggleTodo(id: string): void {
+    const activeId = dataRef.current.activeProjectId;
+    if (!activeId) return;
+    toggleTodoInProject(activeId, id);
+  }
+
+  function deleteTodo(id: string): void {
+    mutateActiveProject((project) => ({
+      ...project,
+      todos: (project.todos ?? []).filter((todo) => todo.id !== id),
+    }));
+  }
+
+  function restoreTodos(todos: TodoItem[]): void {
+    if (todos.length === 0) return;
+    mutateActiveProject((project) => {
+      const existing = project.todos ?? [];
+      const existingIds = new Set(existing.map((todo) => todo.id));
+      const missing = todos.filter((todo) => !existingIds.has(todo.id));
+      if (missing.length === 0) return project;
+      return { ...project, todos: [...existing, ...missing] };
+    });
+  }
+
+  function clearCompletedTodos(): void {
+    mutateActiveProject((project) => ({
+      ...project,
+      todos: (project.todos ?? []).filter((todo) => !todo.completed),
+    }));
+  }
+
   // A full import/reset archives every existing folder, but only when it actually
   // changes the workspace. Re-importing identical data must not leave a replaceAll
   // marker that would archive everything on some later unrelated edit.
@@ -1046,8 +1283,11 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     storageWarnings,
     storageNotice,
     saveError,
+    storageConflict,
     dismissStorageNotice,
     retrySave,
+    reloadFromStorage,
+    forceSaveOverwrite,
     setActiveProject,
     createProject,
     updateProject,
@@ -1055,6 +1295,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     addMilestone,
     updateMilestone,
     updateMilestoneProgress,
+    alignParentMilestoneDates,
     deleteMilestone,
     addRisk,
     updateRisk,
@@ -1066,6 +1307,14 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     addStakeholder,
     updateStakeholder,
     deleteStakeholder,
+    addTodo,
+    addTodoToProject,
+    updateTodo,
+    toggleTodo,
+    toggleTodoInProject,
+    deleteTodo,
+    restoreTodos,
+    clearCompletedTodos,
     importWorkspace,
     resetWorkspace,
   };

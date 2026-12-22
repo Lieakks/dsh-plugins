@@ -7,6 +7,8 @@ import type {
   ProgressSnapshot,
   Risk,
   RiskLevel,
+  TodoItem,
+  TodoPriority,
 } from '../types';
 import { addDays, clamp, daysBetween, formatMonthDay, todayISO } from './format';
 import {
@@ -350,6 +352,7 @@ export interface MilestoneRange {
   startDate: string;
   depth: number;
   parentId?: string;
+  ancestorIds: string[];
   hasChildren: boolean;
   childCount: number;
 }
@@ -397,6 +400,7 @@ export function resolveMilestoneRanges(project: Project): MilestoneRange[] {
       startDate,
       depth: item.depth,
       parentId,
+      ancestorIds: item.ancestorIds,
       hasChildren: item.hasChildren,
       childCount: item.childCount,
     });
@@ -534,7 +538,84 @@ export function projectCounts(project: Project) {
     needAttentionRelations: project.stakeholders.filter(
       (person) => person.influence >= 4 && (person.stance === 'neutral' || person.stance === 'resistant' || person.stance === 'unknown'),
     ).length,
+    pendingTodos: (project.todos ?? []).filter((todo) => !todo.completed).length,
+    overdueTodos: (project.todos ?? []).filter((todo) => todoAttention(todo).overdue).length,
+    completedTodos: (project.todos ?? []).filter((todo) => todo.completed).length,
   };
+}
+
+export interface TodoAttention {
+  overdue: boolean;
+  overdueDays: number;
+  dueToday: boolean;
+}
+
+export function todoAttention(todo: TodoItem, reference = todayISO()): TodoAttention {
+  if (todo.completed || !todo.dueDate) return { overdue: false, overdueDays: 0, dueToday: false };
+  const days = daysBetween(todo.dueDate, reference);
+  if (days > 0) return { overdue: true, overdueDays: days, dueToday: false };
+  return { overdue: false, overdueDays: 0, dueToday: days === 0 };
+}
+
+const TODO_PRIORITY_RANK: Record<TodoPriority, number> = {
+  high: 0,
+  medium: 1,
+  low: 2,
+};
+
+export function sortTodos(todos: TodoItem[]): TodoItem[] {
+  return [...todos].sort((a, b) => {
+    if (a.completed !== b.completed) return a.completed ? 1 : -1;
+    if (a.completed) {
+      return (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt);
+    }
+    const byPriority = TODO_PRIORITY_RANK[a.priority] - TODO_PRIORITY_RANK[b.priority];
+    if (byPriority !== 0) return byPriority;
+    const dueA = a.dueDate || '9999-99-99';
+    const dueB = b.dueDate || '9999-99-99';
+    const byDue = dueA.localeCompare(dueB);
+    if (byDue !== 0) return byDue;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+}
+
+export interface SubtreeDateBounds {
+  minStart: string;
+  maxDue: string;
+}
+
+export interface ParentDateMismatch {
+  minStart: string;
+  maxDue: string;
+  needsStart: boolean;
+  needsEnd: boolean;
+}
+
+/** Earliest start date and latest due date across all descendants of a parent node. */
+export function computeSubtreeDateBounds(project: Project, parentId: string): SubtreeDateBounds | null {
+  const descendants = descendantIds(project.milestones, parentId);
+  if (descendants.size === 0) return null;
+  const ranges = resolveMilestoneRanges(project);
+  let minStart: string | null = null;
+  let maxDue: string | null = null;
+  for (const range of ranges) {
+    if (!descendants.has(range.milestone.id)) continue;
+    if (minStart === null || range.startDate < minStart) minStart = range.startDate;
+    if (maxDue === null || range.milestone.dueDate > maxDue) maxDue = range.milestone.dueDate;
+  }
+  return minStart !== null && maxDue !== null ? { minStart, maxDue } : null;
+}
+
+/** Check whether a parent node's effective date range fully encloses its descendants. */
+export function parentDateMismatch(project: Project, parentId: string): ParentDateMismatch | null {
+  const bounds = computeSubtreeDateBounds(project, parentId);
+  if (!bounds) return null;
+  const parentRange = resolveMilestoneRanges(project).find((range) => range.milestone.id === parentId);
+  if (!parentRange) return null;
+  const needsStart = bounds.minStart < parentRange.startDate;
+  const needsEnd = bounds.maxDue > parentRange.milestone.dueDate;
+  if (!needsStart && !needsEnd) return null;
+  return { minStart: bounds.minStart, maxDue: bounds.maxDue, needsStart, needsEnd };
 }
 
 export function priorityRelations(project: Project) {

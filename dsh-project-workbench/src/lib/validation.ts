@@ -10,6 +10,7 @@ import {
   RISK_STRATEGY_LABELS,
   STAKEHOLDER_STANCE_LABELS,
   STAKEHOLDER_TYPE_LABELS,
+  TODO_PRIORITY_LABELS,
 } from '../constants';
 import type {
   CommunicationCadence,
@@ -28,6 +29,8 @@ import type {
   Stakeholder,
   StakeholderStance,
   StakeholderType,
+  TodoItem,
+  TodoPriority,
   WorkspaceData,
 } from '../types';
 import { clamp } from './format';
@@ -150,12 +153,20 @@ function parseProject(raw: unknown, index: number): Project {
   const stakeholders = arrayAt(record.stakeholders, `${path}的周边关系`).map((item, itemIndex) =>
     parseStakeholder(item, `${path}的第 ${itemIndex + 1} 条周边关系`),
   );
+  // Existing workspaces saved before todos support omit `todos`; default cleanly to [].
+  const todos =
+    record.todos === undefined || record.todos === null
+      ? []
+      : arrayAt(record.todos, `${path}的待办`).map((item, itemIndex) =>
+          parseTodo(item, `${path}的第 ${itemIndex + 1} 条待办`),
+        );
   uniqueIds(milestones, path, '节点');
   validateMilestoneHierarchy(milestones, path);
   const normalizedMilestones = normalizeMilestoneTree(milestones);
   uniqueIds(risks, path, '风险');
   uniqueIds(documents, path, '文档');
   uniqueIds(stakeholders, path, '周边关系');
+  uniqueIds(todos, path, '待办');
 
   const snapshotByDate = new Map<string, number>();
   for (const [itemIndex, item] of arrayAt(record.snapshots, `${path}的进度记录`).entries()) {
@@ -187,6 +198,7 @@ function parseProject(raw: unknown, index: number): Project {
     risks,
     documents,
     stakeholders,
+    todos,
     snapshots,
     createdAt: stringAt(record.createdAt, `${path}的创建时间`, new Date().toISOString()),
     updatedAt: stringAt(record.updatedAt, `${path}的更新时间`, new Date().toISOString()),
@@ -307,6 +319,37 @@ function parseStakeholder(raw: unknown, path: string): Stakeholder {
     strategy: stringAt(record.strategy, `${path}的沟通策略`, ''),
     notes: stringAt(record.notes, `${path}的备注`, ''),
     updatedAt: stringAt(record.updatedAt, `${path}的更新日期`, new Date().toISOString().slice(0, 10)),
+  };
+}
+
+function parseTodo(raw: unknown, path: string): TodoItem {
+  const record = recordAt(raw, path);
+  const title = stringAt(record.title, `${path}的标题`).trim();
+  if (!title) fail(`${path}的标题不能为空`);
+  if (typeof record.completed !== 'boolean') fail(`${path}的完成状态格式不正确`);
+  const dueDate = optionalDateAt(record.dueDate, `${path}的截止日期`);
+  const milestoneId =
+    typeof record.milestoneId === 'string' && record.milestoneId.trim()
+      ? record.milestoneId.trim()
+      : undefined;
+  const note = stringAt(record.note, `${path}的备注`, '').trim();
+  const fallbackIso = new Date().toISOString();
+  const completedAt =
+    typeof record.completedAt === 'string' && !Number.isNaN(Date.parse(record.completedAt))
+      ? record.completedAt
+      : undefined;
+  return {
+    id: stringAt(record.id, `${path}的 id`),
+    title,
+    completed: record.completed,
+    priority: oneOfAt<TodoPriority>(record.priority, TODO_PRIORITY_LABELS, `${path}的优先级`),
+    owner: stringAt(record.owner, `${path}的负责人`, '').trim(),
+    ...(dueDate ? { dueDate } : {}),
+    ...(milestoneId ? { milestoneId } : {}),
+    ...(note ? { note } : {}),
+    createdAt: stringAt(record.createdAt, `${path}的创建时间`, fallbackIso),
+    updatedAt: stringAt(record.updatedAt, `${path}的更新时间`, fallbackIso),
+    ...(completedAt ? { completedAt } : {}),
   };
 }
 

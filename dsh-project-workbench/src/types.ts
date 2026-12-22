@@ -42,6 +42,21 @@ export type StakeholderType =
 
 export type StakeholderStance = 'supportive' | 'neutral' | 'resistant' | 'unknown';
 export type CommunicationCadence = 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'ad_hoc';
+export type TodoPriority = 'low' | 'medium' | 'high';
+
+export interface TodoItem {
+  id: string;
+  title: string;
+  completed: boolean;
+  priority: TodoPriority;
+  owner: string;
+  dueDate?: string;
+  milestoneId?: string;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+}
 
 export interface Milestone {
   id: string;
@@ -139,6 +154,7 @@ export interface Project {
   risks: Risk[];
   documents: ProjectDocument[];
   stakeholders: Stakeholder[];
+  todos: TodoItem[];
   snapshots: ProgressSnapshot[];
   createdAt: string;
   updatedAt: string;
@@ -154,6 +170,15 @@ export type MilestoneInput = Omit<Milestone, 'id' | 'updatedAt'>;
 export type RiskInput = Omit<Risk, 'id' | 'createdAt' | 'updatedAt'>;
 export type DocumentInput = Omit<ProjectDocument, 'id' | 'attachment'>;
 export type StakeholderInput = Omit<Stakeholder, 'id' | 'updatedAt'>;
+export type TodoInput = {
+  title: string;
+  priority: TodoPriority;
+  owner: string;
+  dueDate?: string;
+  milestoneId?: string;
+  note?: string;
+  completed?: boolean;
+};
 export type ProjectInput = Pick<
   Project,
   'name' | 'code' | 'description' | 'owner' | 'status' | 'startDate' | 'endDate' | 'color'

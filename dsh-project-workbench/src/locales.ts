@@ -11,6 +11,10 @@ export const zh = {
   'action.newProject': '新建项目',
   'action.switchProject': '切换项目',
   'action.settings': '工作区设置',
+  'action.wideLayout': '切换全宽显示',
+  'action.standardLayout': '恢复居中宽度',
+  'action.focusView': '全局聚焦',
+  'action.backToProject': '返回项目',
 };
 
 export const en = {
@@ -24,4 +28,8 @@ export const en = {
   'action.newProject': 'New project',
   'action.switchProject': 'Switch project',
   'action.settings': 'Workspace settings',
+  'action.wideLayout': 'Switch to full width',
+  'action.standardLayout': 'Switch to centered width',
+  'action.focusView': 'Global focus',
+  'action.backToProject': 'Back to project',
 };

@@ -10,7 +10,7 @@
  * atomically, keeps existing project folders stable, and archives only projects
  * the client explicitly removed. Unknown folders are never deleted.
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, parse, resolve } from 'node:path';
@@ -535,6 +535,19 @@ function orderEntries(entries, index) {
   return [...ordered, ...rest];
 }
 
+function computeWorkspaceRevision(index, entries) {
+  const hash = createHash('sha256');
+  hash.update(JSON.stringify(index ?? null));
+  const sorted = [...entries].sort((a, b) => a.folder.localeCompare(b.folder));
+  for (const entry of sorted) {
+    hash.update('\0');
+    hash.update(entry.folder);
+    hash.update('\0');
+    hash.update(JSON.stringify(entry.project));
+  }
+  return hash.digest('hex').slice(0, 16);
+}
+
 /** Load the workspace from disk. Returns initialized=false when nothing has been stored yet. */
 export async function readWorkspace(root) {
   const scan = await scanRoot(root);
@@ -542,6 +555,7 @@ export async function readWorkspace(root) {
     return {
       initialized: false,
       workspace: null,
+      revision: null,
       storage: { root, folders: {}, warnings: [] },
     };
   }
@@ -565,6 +579,7 @@ export async function readWorkspace(root) {
           activeProjectId,
         }
       : null,
+    revision: initialized ? computeWorkspaceRevision(scan.index, ordered) : null,
     storage: { root, folders, warnings: scan.warnings },
   };
 }
@@ -637,11 +652,27 @@ export async function writeWorkspace(root, input) {
 
   await mkdir(root, { recursive: true });
   const scan = await scanRoot(root);
+  const force = input?.force === true;
+  if (input?.expectedRevision !== undefined && !force) {
+    const currentInitialized = scan.indexExists || scan.entries.length > 0;
+    const currentRevision = currentInitialized
+      ? computeWorkspaceRevision(scan.index, orderEntries(scan.entries, scan.index))
+      : null;
+    if (currentRevision !== input.expectedRevision) {
+      const conflict = codedError(
+        'REVISION_CONFLICT',
+        '项目文件夹已在其他窗口或外部被修改，请先重新加载或选择覆盖保存',
+      );
+      conflict.currentRevision = currentRevision;
+      throw conflict;
+    }
+  }
   const folders = {};
   const warnings = [...scan.warnings];
   const existingById = new Map(scan.entries.map((entry) => [entry.project.id, entry]));
   const incomingIds = new Set(data.projects.map((project) => project.id));
   const archivedFolders = [];
+  const writtenEntries = [];
 
   // Archive before choosing names for new folders. Import/reset replaces the whole
   // workspace, so replaceAll archives every existing project folder (even when an
@@ -676,18 +707,22 @@ export async function writeWorkspace(root, input) {
     }
     await atomicWriteJson(join(folderPath, PROJECT_FILE), project);
     folders[project.id] = folder;
+    writtenEntries.push({ folder, project });
   }
 
   const updatedAt = new Date().toISOString();
-  await atomicWriteJson(join(root, WORKSPACE_FILE), {
+  const nextIndex = {
     format: WORKSPACE_FORMAT,
     updatedAt,
     activeProjectId: data.activeProjectId,
     projectOrder: data.projects.map((project) => project.id),
-  });
+  };
+  await atomicWriteJson(join(root, WORKSPACE_FILE), nextIndex);
+  const revision = computeWorkspaceRevision(nextIndex, writtenEntries);
 
   return {
     ok: true,
+    revision,
     storage: { root, folders, warnings },
     archivedFolders,
     updatedAt,

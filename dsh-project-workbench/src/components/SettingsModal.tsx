@@ -21,8 +21,9 @@ function workspaceStats(data: WorkspaceData) {
       risks: totals.risks + project.risks.length,
       documents: totals.documents + project.documents.length,
       stakeholders: totals.stakeholders + project.stakeholders.length,
+      todos: totals.todos + (project.todos ?? []).length,
     }),
-    { projects: 0, milestones: 0, risks: 0, documents: 0, stakeholders: 0 },
+    { projects: 0, milestones: 0, risks: 0, documents: 0, stakeholders: 0, todos: 0 },
   );
 }
 
@@ -191,6 +192,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             <strong>{stats.stakeholders}</strong>
             <span>周边关系</span>
           </div>
+          <div>
+            <strong>{stats.todos}</strong>
+            <span>待办</span>
+          </div>
         </div>
 
         {error ? <p className="htw-form-error-banner" role="alert">{error}</p> : null}
@@ -288,6 +293,17 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             </div>
           </div>
         ) : null}
+
+        <section className="htw-shortcuts-card" aria-label="快捷键说明">
+          <h3>快捷键</h3>
+          <div className="htw-shortcuts-grid">
+            <span><kbd>w</kbd> 切换全宽 / 居中</span>
+            <span><kbd>g</kbd> 切换全局聚焦</span>
+            <span><kbd>/</kbd> 聚焦搜索或待办</span>
+            <span><kbd>1</kbd>–<kbd>6</kbd> 切换模块标签</span>
+            <span><kbd>Esc</kbd> 关闭弹窗 / 取消拖拽</span>
+          </div>
+        </section>
       </div>
     </Modal>
   );

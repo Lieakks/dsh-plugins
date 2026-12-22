@@ -1,9 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   FileText,
   Flag,
@@ -15,8 +17,12 @@ import {
 } from 'lucide-react';
 import { Avatar } from '../components/Avatar';
 import { EmptyState } from '../components/EmptyState';
+import { GanttChart } from '../components/GanttChart';
+import { MilestoneFormModal } from '../components/MilestoneFormModal';
 import { ProgressChart } from '../components/ProgressChart';
 import { ProgressRing } from '../components/ProgressRing';
+import { TodoPanel } from '../components/TodoPanel';
+import { useToast } from '../components/Toast';
 import {
   DOCUMENT_STATUS_LABELS,
   DOCUMENT_TYPE_LABELS,
@@ -34,9 +40,11 @@ import {
   todayISO,
 } from '../lib/format';
 import {
+  applyMilestonePatch,
   computeProgress,
   getProjectHealth,
   milestoneAttention,
+  parentDateMismatch,
   plannedProgress,
   priorityRelations,
   projectCounts,
@@ -45,11 +53,20 @@ import {
   sortedActiveRisks,
 } from '../lib/project';
 import { useWorkspace } from '../store/WorkspaceContext';
+import type { Milestone } from '../types';
 import { useWorkbenchChrome } from '../workbench-context';
 
 export function OverviewView() {
-  const { activeProject: project } = useWorkspace();
+  const { activeProject: project, updateMilestone, updateMilestoneProgress, alignParentMilestoneDates } =
+    useWorkspace();
   const chrome = useWorkbenchChrome();
+  const toast = useToast();
+  const ganttOpen = chrome.overviewGanttOpen;
+  const [milestoneModal, setMilestoneModal] = useState<{
+    open: boolean;
+    milestone: Milestone | null;
+    initialParentId: string | null;
+  }>({ open: false, milestone: null, initialParentId: null });
 
   const derived = useMemo(() => {
     if (!project) return null;
@@ -244,6 +261,166 @@ export function OverviewView() {
       </section>
 
       <div className="htw-overview-grid">
+        <section className="htw-card htw-gantt-card htw-overview-gantt">
+          <div className="htw-card-head htw-gantt-card-head">
+            <div>
+              <h2>项目甘特图</h2>
+              <p>
+                {ganttOpen
+                  ? `项目周期 ${formatDateRange(project.startDate, project.endDate)} · ${totalMilestones} 个节点`
+                  : `展开时间轴，查看 ${totalMilestones} 个节点的排期与进度`}
+              </p>
+            </div>
+            <div className="htw-overview-gantt-actions">
+              <button type="button" className="htw-text-link" onClick={() => chrome.setView('progress')}>
+                进度追踪
+                <ArrowRight size={14} />
+              </button>
+              <button
+                type="button"
+                className="htw-btn htw-btn-secondary htw-btn-sm"
+                aria-expanded={ganttOpen}
+                aria-controls="overview-gantt-panel"
+                onClick={() => chrome.setOverviewGanttOpen(!ganttOpen)}
+              >
+                {ganttOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                {ganttOpen ? '收起' : '展开'}
+              </button>
+            </div>
+          </div>
+          <div id="overview-gantt-panel" className="htw-gantt-panel" hidden={!ganttOpen}>
+            {ganttOpen ? (
+              totalMilestones === 0 ? (
+                <EmptyState
+                  compact
+                  icon={<Flag size={20} />}
+                  title="暂无可展示的节点"
+                  description="添加节点并设置起止日期后，即可在甘特图中直接查看和调整排期。"
+                  action={
+                    <button
+                      type="button"
+                      className="htw-btn htw-btn-primary htw-btn-sm"
+                      onClick={() => setMilestoneModal({ open: true, milestone: null, initialParentId: null })}
+                    >
+                      添加第一个节点
+                    </button>
+                  }
+                />
+              ) : (
+                <GanttChart
+                  project={project}
+                  zoom={chrome.ganttZoom}
+                  onZoomChange={chrome.setGanttZoom}
+                  onEditMilestone={(milestone) =>
+                    setMilestoneModal({ open: true, milestone, initialParentId: null })
+                  }
+                  onUpdateProgress={(id, nextProgress) => updateMilestoneProgress(id, nextProgress)}
+                  onAlignParentDates={(id) => {
+                    alignParentMilestoneDates(id);
+                    toast.success('已对齐上级节点日期');
+                  }}
+                  onRescheduleMilestone={(id, dates) => {
+                    const target = project.milestones.find((item) => item.id === id);
+                    const nextMilestones = applyMilestonePatch(project.milestones, id, dates);
+                    updateMilestone(id, dates);
+                    const parentId = target?.parentId;
+                    if (
+                      parentId &&
+                      parentDateMismatch({ ...project, milestones: nextMilestones }, parentId)
+                    ) {
+                      toast.info('节点排期已更新，已超出上级节点范围', {
+                        action: {
+                          label: '对齐上级日期',
+                          onClick: () => {
+                            alignParentMilestoneDates(parentId);
+                            toast.success('已扩展上级节点日期');
+                          },
+                        },
+                      });
+                    } else {
+                      toast.success('节点排期已更新');
+                    }
+                  }}
+                  onAddMilestone={(parentId) =>
+                    setMilestoneModal({ open: true, milestone: null, initialParentId: parentId ?? null })
+                  }
+                />
+              )
+            ) : null}
+          </div>
+        </section>
+
+        <TodoPanel />
+
+        <section className="htw-card htw-overview-milestones">
+          <div className="htw-card-head">
+            <div>
+              <h2>近期节点</h2>
+              <p>
+                {pendingMilestones.length === 0
+                  ? totalMilestones === 0
+                    ? '尚未设置项目节点'
+                    : '所有节点均已完成'
+                  : counts.overdue > 0
+                    ? `${counts.overdue} 个节点已逾期，优先关注`
+                    : `${pendingMilestones.length} 个节点待推进`}
+              </p>
+            </div>
+            <button type="button" className="htw-text-link" onClick={() => chrome.setView('milestones')}>
+              全部节点
+              <ArrowRight size={14} />
+            </button>
+          </div>
+          {upcoming.length === 0 ? (
+            <EmptyState
+              compact
+              icon={<Flag size={20} />}
+              title={totalMilestones === 0 ? '还没有项目节点' : '所有节点均已完成'}
+              description={
+                totalMilestones === 0
+                  ? '把项目拆解成关键节点，才能看见进度、识别偏差。'
+                  : '可以回顾节点数据，或为下一阶段补充新的节点。'
+              }
+              action={
+                <button type="button" className="htw-btn htw-btn-secondary htw-btn-sm" onClick={() => chrome.setView('milestones')}>
+                  {totalMilestones === 0 ? '添加第一个节点' : '查看全部节点'}
+                </button>
+              }
+            />
+          ) : (
+            <div className="htw-mini-milestone-list">
+              {upcoming.map((milestone) => {
+                const attention = milestoneAttention(milestone);
+                const date = parseISODate(milestone.dueDate);
+                return (
+                  <div className="htw-mini-milestone" key={milestone.id}>
+                    <div className={`htw-mini-date ${attention.overdue ? 'htw-is-overdue' : ''}`}>
+                      <strong>{date.getDate()}</strong>
+                      <span>{date.getMonth() + 1}月</span>
+                    </div>
+                    <div className="htw-mini-milestone-main">
+                      <div className="htw-mini-milestone-top">
+                        <h3>{milestone.title}</h3>
+                        <span className="htw-mini-percent">{milestone.progress}%</span>
+                      </div>
+                      <p className="htw-mini-milestone-meta">
+                        {milestone.owner} · {milestone.category} ·{' '}
+                        {attention.overdue ? `逾期 ${attention.overdueDays} 天` : `${formatMonthDay(milestone.dueDate)}截止`}
+                      </p>
+                      <div className="htw-progress-track">
+                        <span
+                          className={attention.overdue || milestone.status === 'delayed' ? 'htw-is-alert' : ''}
+                          style={{ width: `${milestone.progress}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
         <section className="htw-card htw-overview-chart">
           <div className="htw-card-head">
             <div>
@@ -328,75 +505,6 @@ export function OverviewView() {
             </>
           )}
           <div className="htw-card-footnote">风险值 = 发生概率 × 影响程度</div>
-        </section>
-
-        <section className="htw-card htw-overview-milestones">
-          <div className="htw-card-head">
-            <div>
-              <h2>近期节点</h2>
-              <p>
-                {pendingMilestones.length === 0
-                  ? totalMilestones === 0
-                    ? '尚未设置项目节点'
-                    : '所有节点均已完成'
-                  : counts.overdue > 0
-                    ? `${counts.overdue} 个节点已逾期，优先关注`
-                    : `${pendingMilestones.length} 个节点待推进`}
-              </p>
-            </div>
-            <button type="button" className="htw-text-link" onClick={() => chrome.setView('milestones')}>
-              全部节点
-              <ArrowRight size={14} />
-            </button>
-          </div>
-          {upcoming.length === 0 ? (
-            <EmptyState
-              compact
-              icon={<Flag size={20} />}
-              title={totalMilestones === 0 ? '还没有项目节点' : '所有节点均已完成'}
-              description={
-                totalMilestones === 0
-                  ? '把项目拆解成关键节点，才能看见进度、识别偏差。'
-                  : '可以回顾节点数据，或为下一阶段补充新的节点。'
-              }
-              action={
-                <button type="button" className="htw-btn htw-btn-secondary htw-btn-sm" onClick={() => chrome.setView('milestones')}>
-                  {totalMilestones === 0 ? '添加第一个节点' : '查看全部节点'}
-                </button>
-              }
-            />
-          ) : (
-            <div className="htw-mini-milestone-list">
-              {upcoming.map((milestone) => {
-                const attention = milestoneAttention(milestone);
-                const date = parseISODate(milestone.dueDate);
-                return (
-                  <div className="htw-mini-milestone" key={milestone.id}>
-                    <div className={`htw-mini-date ${attention.overdue ? 'htw-is-overdue' : ''}`}>
-                      <strong>{date.getDate()}</strong>
-                      <span>{date.getMonth() + 1}月</span>
-                    </div>
-                    <div className="htw-mini-milestone-main">
-                      <div className="htw-mini-milestone-top">
-                        <h3>{milestone.title}</h3>
-                        <span className="htw-mini-percent">{milestone.progress}%</span>
-                      </div>
-                      <p className="htw-mini-milestone-meta">
-                        {milestone.owner} · {milestone.category} ·{' '}
-                        {attention.overdue ? `逾期 ${attention.overdueDays} 天` : `${formatMonthDay(milestone.dueDate)}截止`}
-                      </p>
-                      <div className="htw-progress-track">
-                        <span
-                          className={attention.overdue || milestone.status === 'delayed' ? 'htw-is-alert' : ''}
-                          style={{ width: `${milestone.progress}%` }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
         </section>
 
         <section className="htw-card htw-overview-docs">
@@ -508,6 +616,13 @@ export function OverviewView() {
           )}
         </section>
       </div>
+
+      <MilestoneFormModal
+        open={milestoneModal.open}
+        milestone={milestoneModal.milestone}
+        initialParentId={milestoneModal.initialParentId}
+        onClose={() => setMilestoneModal({ open: false, milestone: null, initialParentId: null })}
+      />
     </div>
   );
 }

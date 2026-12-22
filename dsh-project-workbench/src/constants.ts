@@ -10,7 +10,16 @@ import type {
   RiskStrategy,
   StakeholderStance,
   StakeholderType,
+  TodoPriority,
 } from './types';
+
+export const TODO_PRIORITY_LABELS: Record<TodoPriority, string> = {
+  high: '高',
+  medium: '中',
+  low: '低',
+};
+
+export const TODO_PRIORITY_ORDER: TodoPriority[] = ['high', 'medium', 'low'];
 
 export const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
   planning: '规划中',
@@ -152,3 +161,5 @@ export const STORAGE_BACKUP_KEY = 'hengtu.workspace.v1.unreadable';
 export const STORAGE_META_KEY = 'hengtu.workspace.v1.meta';
 /** Journal of old attachment files that should be deleted after their replacement metadata is saved. */
 export const STORAGE_CLEANUP_KEY = 'hengtu.workspace.v1.cleanup';
+/** Browser-local UI preferences such as full-width layout mode. */
+export const STORAGE_PREFS_KEY = 'hengtu.workspace.v1.prefs';

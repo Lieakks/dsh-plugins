@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { STORAGE_CLEANUP_KEY, STORAGE_META_KEY } from '../constants';
+import { STORAGE_CLEANUP_KEY, STORAGE_META_KEY, STORAGE_PREFS_KEY } from '../constants';
 import {
   readLocalCacheMeta,
   readPendingAttachmentDeletions,
+  readWorkbenchPrefs,
   writeLocalCacheMeta,
   writePendingAttachmentDeletions,
+  writeWorkbenchPrefs,
 } from './local-cache';
 
 function memoryStorage(initial: Record<string, string> = {}) {
@@ -65,5 +67,54 @@ describe('pending attachment cleanup journal', () => {
     ]);
     writePendingAttachmentDeletions(storage, []);
     expect(storage.values.has(STORAGE_CLEANUP_KEY)).toBe(false);
+  });
+});
+
+describe('workbench UI preferences', () => {
+  it('defaults and round-trips wideLayout, ganttZoom, and overviewGanttOpen', () => {
+    const storage = memoryStorage();
+    expect(readWorkbenchPrefs(storage)).toEqual({
+      wideLayout: false,
+      ganttZoom: 'fit',
+      overviewGanttOpen: true,
+    });
+    writeWorkbenchPrefs(storage, {
+      wideLayout: true,
+      ganttZoom: 'week',
+      overviewGanttOpen: false,
+    });
+    expect(JSON.parse(storage.values.get(STORAGE_PREFS_KEY)!)).toEqual({
+      wideLayout: true,
+      ganttZoom: 'week',
+      overviewGanttOpen: false,
+    });
+    expect(readWorkbenchPrefs(storage)).toEqual({
+      wideLayout: true,
+      ganttZoom: 'week',
+      overviewGanttOpen: false,
+    });
+  });
+
+  it('upgrades legacy partial prefs and handles malformed JSON or missing storage gracefully', () => {
+    expect(
+      readWorkbenchPrefs(memoryStorage({ [STORAGE_PREFS_KEY]: JSON.stringify({ wideLayout: true }) })),
+    ).toEqual({
+      wideLayout: true,
+      ganttZoom: 'fit',
+      overviewGanttOpen: true,
+    });
+    expect(readWorkbenchPrefs(memoryStorage({ [STORAGE_PREFS_KEY]: '{broken' }))).toEqual({
+      wideLayout: false,
+      ganttZoom: 'fit',
+      overviewGanttOpen: true,
+    });
+    expect(readWorkbenchPrefs(null)).toEqual({
+      wideLayout: false,
+      ganttZoom: 'fit',
+      overviewGanttOpen: true,
+    });
+    expect(() =>
+      writeWorkbenchPrefs(null, { wideLayout: true, ganttZoom: 'day', overviewGanttOpen: true }),
+    ).not.toThrow();
   });
 });

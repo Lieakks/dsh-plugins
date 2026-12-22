@@ -12,5 +12,6 @@ export function collectOwnerOptions(project: Project): string[] {
   project.risks.forEach((risk) => add(risk.owner));
   project.documents.forEach((document) => add(document.owner));
   project.stakeholders.forEach((person) => add(person.name));
+  (project.todos ?? []).forEach((todo) => add(todo.owner));
   return Array.from(names);
 }

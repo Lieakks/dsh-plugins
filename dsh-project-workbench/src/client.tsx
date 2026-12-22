@@ -3,7 +3,8 @@
  *
  * The workbench is a native main-panel plugin: the DSH sidebar gains one icon,
  * and selecting it renders the full workbench without an iframe or a second app.
- * All data lives in this browser; the Host half only exists to own the bundle.
+ * Project data is persisted by the Host in per-project folders, with browser
+ * localStorage kept as a fallback cache.
  */
 import { Component, type ReactNode } from 'react';
 import cssText from './styles/workbench.css';

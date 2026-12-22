@@ -21,14 +21,27 @@ export interface RemoteStorageInfo {
 export interface WorkspaceStateResponse {
   initialized: boolean;
   workspace: WorkspaceData | null;
+  revision?: string | null;
   storage: RemoteStorageInfo;
 }
 
 export interface WorkspaceSaveResponse {
   ok: true;
+  revision?: string | null;
   storage: RemoteStorageInfo;
   archivedFolders?: string[];
   updatedAt?: string;
+}
+
+export class WorkspaceConflictError extends Error {
+  readonly code = 'revision-conflict';
+  readonly currentRevision: string | null;
+
+  constructor(message: string, currentRevision: string | null) {
+    super(message);
+    this.name = 'WorkspaceConflictError';
+    this.currentRevision = currentRevision;
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -141,6 +154,12 @@ async function requestJson(
     }
     if (response.status === 413) throw new Error('工作区数据过大，无法写入项目文件夹');
     const serverMessage = isRecord(payload) && typeof payload.message === 'string' ? payload.message : '';
+    if (response.status === 409 && isRecord(payload) && payload.code === 'revision-conflict') {
+      throw new WorkspaceConflictError(
+        serverMessage || '项目文件夹已在其他窗口或外部被修改，请先重新加载或选择覆盖保存',
+        typeof payload.currentRevision === 'string' ? payload.currentRevision : null,
+      );
+    }
     throw new Error(serverMessage || `项目文件夹请求失败（HTTP ${response.status}）`);
   }
   if (!isRecord(payload)) {
@@ -157,14 +176,15 @@ export async function loadWorkspaceState(): Promise<WorkspaceStateResponse> {
   }
   const storage = normalizeStorageInfo(payload.storage);
   const workspace = isRecord(payload.workspace) ? (payload.workspace as unknown as WorkspaceData) : null;
-  return { initialized: payload.initialized, workspace, storage };
+  const revision = typeof payload.revision === 'string' ? payload.revision : null;
+  return { initialized: payload.initialized, workspace, revision, storage };
 }
 
 /** Persist the workspace snapshot; explicitly removed projects are archived by the Host. */
 export async function saveWorkspaceState(
   data: WorkspaceData,
   removedProjectIds: string[],
-  options: { replaceAll?: boolean } = {},
+  options: { replaceAll?: boolean; expectedRevision?: string | null; force?: boolean } = {},
 ): Promise<WorkspaceSaveResponse> {
   const payload = await requestJson(WORKSPACE_SAVE_ROUTE, {
     method: 'POST',
@@ -173,11 +193,14 @@ export async function saveWorkspaceState(
       data,
       removedProjectIds,
       ...(options.replaceAll ? { replaceAll: true } : {}),
+      ...(options.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}),
+      ...(options.force ? { force: true } : {}),
     }),
   });
   if (payload.ok !== true) throw new Error('项目文件夹服务没有确认保存成功');
   return {
     ok: true,
+    revision: typeof payload.revision === 'string' ? payload.revision : undefined,
     storage: normalizeStorageInfo(payload.storage),
     archivedFolders: Array.isArray(payload.archivedFolders)
       ? payload.archivedFolders.filter((name): name is string => typeof name === 'string')

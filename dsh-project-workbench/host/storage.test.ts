@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   ARCHIVE_DIR,
   DOCUMENTS_DIR,
@@ -127,7 +127,7 @@ describe('project folder names', () => {
 
 describe('projects root resolution', () => {
   it('accepts an absolute configured path and rejects relative paths or a filesystem root', () => {
-    expect(resolveProjectsRoot('/tmp/projects')).toBe('/tmp/projects');
+    expect(resolveProjectsRoot('/tmp/projects')).toBe(resolve('/tmp/projects'));
     expect(() => resolveProjectsRoot('relative/projects')).toThrow(/绝对路径/);
     expect(() => resolveProjectsRoot('/')).toThrow(/文件系统根目录/);
   });
@@ -487,5 +487,44 @@ describe('document attachments', () => {
     expect(replace.archivedFolders).toHaveLength(1);
     const archived = join(root, ARCHIVE_DIR, replace.archivedFolders[0], DOCUMENTS_DIR, attachment.storedName);
     expect(await readFile(archived, 'utf8')).toBe('minutes');
+  });
+});
+
+describe('optimistic concurrency revision', () => {
+  it('returns matching revisions across write and read, rejects stale writes, and allows force overwrite', async () => {
+    const root = await makeRoot();
+    const initial = await readWorkspace(root);
+    expect(initial.revision).toBeNull();
+
+    const first = await writeWorkspace(root, {
+      data: workspace([makeProject('p-1', '初始项目')], 'p-1'),
+      expectedRevision: null,
+    });
+    expect(typeof first.revision).toBe('string');
+    const afterFirst = await readWorkspace(root);
+    expect(afterFirst.revision).toBe(first.revision);
+
+    const second = await writeWorkspace(root, {
+      data: workspace([makeProject('p-1', '更新后项目')], 'p-1'),
+      expectedRevision: first.revision,
+    });
+    expect(second.revision).not.toBe(first.revision);
+
+    await expect(
+      writeWorkspace(root, {
+        data: workspace([makeProject('p-1', '旧标签页覆盖')], 'p-1'),
+        expectedRevision: first.revision,
+      }),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT', currentRevision: second.revision });
+
+    const forced = await writeWorkspace(root, {
+      data: workspace([makeProject('p-1', '强制覆盖')], 'p-1'),
+      expectedRevision: first.revision,
+      force: true,
+    });
+    expect(forced.ok).toBe(true);
+    const reloaded = await readWorkspace(root);
+    expect(reloaded.workspace?.projects[0].name).toBe('强制覆盖');
+    expect(reloaded.revision).toBe(forced.revision);
   });
 });

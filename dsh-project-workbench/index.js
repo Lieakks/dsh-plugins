@@ -220,12 +220,22 @@ export function apply(ctx, config = {}) {
           data: body.data,
           removedProjectIds: body.removedProjectIds,
           replaceAll: body.replaceAll === true,
+          expectedRevision: body.expectedRevision,
+          force: body.force === true,
         }),
       );
       sendJson(res, 200, saved);
     } catch (error) {
       if (res.headersSent) {
         res.end();
+        return;
+      }
+      if (error?.code === 'REVISION_CONFLICT') {
+        sendJson(res, 409, {
+          code: 'revision-conflict',
+          message: messageOf(error),
+          currentRevision: error.currentRevision ?? null,
+        });
         return;
       }
       const message = messageOf(error);

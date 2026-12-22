@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createSeedData } from '../data/seed';
 import type { Milestone, Project } from '../types';
-import { buildGanttModel } from './gantt';
+import { buildGanttModel, shiftGanttDates } from './gantt';
 import { normalizeMilestoneTree, resolveMilestoneRanges } from './project';
 
 function milestone(overrides: Partial<Milestone> = {}): Milestone {
@@ -35,6 +35,7 @@ function project(overrides: Partial<Project> = {}): Project {
     risks: [],
     documents: [],
     stakeholders: [],
+    todos: [],
     snapshots: [],
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
@@ -212,5 +213,60 @@ describe('Gantt hierarchy', () => {
     });
     const ranges = resolveMilestoneRanges(legacy);
     expect(ranges.find((range) => range.milestone.id === 'c')?.startDate).toBe('2026-01-01');
+  });
+});
+
+describe('Gantt groups, weekends, zoom presets, and date shifting', () => {
+  const sample = project({
+    startDate: '2026-01-01',
+    endDate: '2026-03-31',
+    milestones: [
+      milestone({ id: 'p', title: '父节点', startDate: '2026-01-01', dueDate: '2026-02-28' }),
+      milestone({ id: 'c', title: '子节点', parentId: 'p', startDate: '2026-01-05', dueDate: '2026-01-19' }),
+    ],
+  });
+
+  it('builds month groups, ancestorIds, and inclusive durationDays', () => {
+    const model = buildGanttModel(sample, '2026-01-10', { zoom: 'fit' });
+    expect(model.zoom).toBe('fit');
+    expect(model.groups.map((group) => group.key)).toEqual(['2026-01', '2026-02', '2026-03']);
+    const child = model.rows.find((row) => row.milestone.id === 'c');
+    expect(child?.ancestorIds).toEqual(['p']);
+    expect(child?.durationDays).toBe(15);
+    expect(model.weekends).toEqual([]);
+  });
+
+  it('groups multi-year spans by year to stay bounded', () => {
+    const multiYear = project({ startDate: '2024-01-01', endDate: '2027-06-30' });
+    const model = buildGanttModel(multiYear, '2025-01-01');
+    expect(model.groups.map((group) => group.key)).toEqual(['2024', '2025', '2026', '2027']);
+  });
+
+  it('scales timelineWidth and emits weekend shading for week/day zoom', () => {
+    const fitModel = buildGanttModel(sample, '2026-01-10', { zoom: 'fit' });
+    const monthModel = buildGanttModel(sample, '2026-01-10', { zoom: 'month' });
+    const weekModel = buildGanttModel(sample, '2026-01-10', { zoom: 'week' });
+    const dayModel = buildGanttModel(sample, '2026-01-10', { zoom: 'day' });
+    expect(monthModel.timelineWidth).toBeGreaterThan(fitModel.timelineWidth);
+    expect(weekModel.timelineWidth).toBeGreaterThan(monthModel.timelineWidth);
+    expect(dayModel.timelineWidth).toBeGreaterThan(weekModel.timelineWidth);
+    expect(weekModel.weekends.length).toBeGreaterThan(0);
+    expect(dayModel.weekends.length).toBeGreaterThan(0);
+    expect(dayModel.ticks.length).toBeGreaterThan(weekModel.ticks.length);
+  });
+
+  it('shifts and resizes dates while clamping startDate <= dueDate', () => {
+    expect(shiftGanttDates('2026-01-10', '2026-01-20', 'move', 3)).toEqual({
+      startDate: '2026-01-13',
+      dueDate: '2026-01-23',
+    });
+    expect(shiftGanttDates('2026-01-10', '2026-01-20', 'resize-start', 20)).toEqual({
+      startDate: '2026-01-20',
+      dueDate: '2026-01-20',
+    });
+    expect(shiftGanttDates('2026-01-10', '2026-01-20', 'resize-end', -20)).toEqual({
+      startDate: '2026-01-10',
+      dueDate: '2026-01-10',
+    });
   });
 });

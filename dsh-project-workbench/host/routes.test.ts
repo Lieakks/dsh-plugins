@@ -369,4 +369,52 @@ describe('project-workbench Host routes', () => {
     expect(oversized.statusCode).toBe(413);
     expect(oversized.json().message).toMatch(/大小限制/);
   });
+
+  it('returns HTTP 409 on stale expectedRevision and allows forced overwrite', async () => {
+    const root = await makeRoot();
+    const routes = await buildRoutes(root);
+    const first = await invoke(
+      routes,
+      '/project-workbench/save',
+      'POST',
+      JSON.stringify({ data: makeWorkspace([project('p-1', '版本一')], 'p-1'), expectedRevision: null }),
+    );
+    expect(first.statusCode).toBe(200);
+    const rev1 = first.json().revision;
+    expect(typeof rev1).toBe('string');
+
+    const second = await invoke(
+      routes,
+      '/project-workbench/save',
+      'POST',
+      JSON.stringify({ data: makeWorkspace([project('p-1', '版本二')], 'p-1'), expectedRevision: rev1 }),
+    );
+    expect(second.statusCode).toBe(200);
+    const rev2 = second.json().revision;
+    expect(rev2).not.toBe(rev1);
+
+    const conflict = await invoke(
+      routes,
+      '/project-workbench/save',
+      'POST',
+      JSON.stringify({ data: makeWorkspace([project('p-1', '旧版本')], 'p-1'), expectedRevision: rev1 }),
+    );
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json()).toMatchObject({
+      code: 'revision-conflict',
+      currentRevision: rev2,
+    });
+
+    const forced = await invoke(
+      routes,
+      '/project-workbench/save',
+      'POST',
+      JSON.stringify({
+        data: makeWorkspace([project('p-1', '强制保存')], 'p-1'),
+        expectedRevision: rev1,
+        force: true,
+      }),
+    );
+    expect(forced.statusCode).toBe(200);
+  });
 });

@@ -97,7 +97,10 @@ window.__ModuleLoader__.load({
       base: '--dsw-alias-bg-base',
       layer1: '--dsw-alias-bg-layer-1',
       layer2: '--dsw-alias-bg-layer-2',
+      layer3: '--dsw-alias-bg-layer-3',
+      layer4: '--dsw-alias-bg-layer-4',
       overlay: '--dsw-alias-bg-overlay',
+      menuFill: '--dsw-menu-surface-fill',
       border1: '--dsw-alias-border-l1',
       border2: '--dsw-alias-border-l2',
       brand: '--dsw-alias-brand-primary',
@@ -123,6 +126,8 @@ window.__ModuleLoader__.load({
       lightText: {
         layer1: '#0f1316',
         layer2: '#0a0d0f',
+        layer3: '#181e23',
+        layer4: '#20282e',
         overlay: '#121619',
         sidebar: '#0c0f12',
         border1: 'rgba(255, 255, 255, 0.16)',
@@ -133,6 +138,8 @@ window.__ModuleLoader__.load({
       darkText: {
         layer1: '#ffffff',
         layer2: '#f3f5f6',
+        layer3: '#eaeef2',
+        layer4: '#dfe5eb',
         overlay: '#ffffff',
         sidebar: '#f7f8f9',
         border1: 'rgba(0, 0, 0, 0.12)',
@@ -143,13 +150,58 @@ window.__ModuleLoader__.load({
     };
 
     /**
-     * Surface alpha per layer while a wallpaper is set: `1 - transparency * factor`.
-     * The factors keep popovers (overlay) more solid than the canvas, and the single
-     * hard floor sits far enough out that the whole 0–95% slider range stays monotonic.
+     * Opaque stepped surfaces scoped to isolated dialogs, drawers, and floating
+     * popups while a wallpaper is active so nested panels, sticky headers, and
+     * menus never bleed through into underlying configuration pages.
      */
-    const SURFACE_FACTORS = { layer1: 0.95, layer2: 0.9, overlay: 0.6, sidebar: 0.95 };
-    /** Absolute minimum surface alpha, reached only at the very top of the range. */
+    const SOLID_SURFACE = {
+      lightText: {
+        base: '#11151a',
+        layer1: '#181f26',
+        layer2: '#202932',
+        layer3: '#29343f',
+        layer4: '#323f4c',
+        overlay: '#181f26',
+        sidebar: '#14191f',
+        menuFill: 'rgba(20, 26, 32, 0.96)',
+        sticky: 'rgba(17, 21, 26, 0.88)',
+      },
+      darkText: {
+        base: '#f4f6f8',
+        layer1: '#ffffff',
+        layer2: '#edf1f5',
+        layer3: '#e3e8ee',
+        layer4: '#d8dfe7',
+        overlay: '#ffffff',
+        sidebar: '#eef1f5',
+        menuFill: 'rgba(255, 255, 255, 0.97)',
+        sticky: 'rgba(244, 246, 248, 0.9)',
+      },
+    };
+
+    /**
+     * Surface alpha per layer while a wallpaper is set: `1 - transparency * factor`.
+     * The factors keep higher layers and popovers more solid than the canvas, and
+     * per-layer floors keep the full 0–95% slider range monotonic and readable.
+     */
+    const SURFACE_FACTORS = {
+      layer1: 0.95,
+      layer2: 0.9,
+      layer3: 0.72,
+      layer4: 0.65,
+      overlay: 0.45,
+      sidebar: 0.95,
+    };
+    /** Absolute minimum surface alpha per layer. */
     const SURFACE_FLOOR = 0.06;
+    const SURFACE_FLOORS = {
+      layer1: SURFACE_FLOOR,
+      layer2: SURFACE_FLOOR,
+      layer3: 0.18,
+      layer4: 0.24,
+      overlay: 0.72,
+      sidebar: SURFACE_FLOOR,
+    };
     /** Upper bound of the panel-transparency setting. */
     const MAX_PANEL = 0.95;
 
@@ -199,6 +251,8 @@ window.__ModuleLoader__.load({
           base: '#f3f9fa',
           layer1: '#ffffff',
           layer2: '#e6f1f2',
+          layer3: '#d8e8ea',
+          layer4: '#cbe0e3',
           overlay: '#ffffff',
           border1: '#d5e6e8',
           border2: '#b5d2d5',
@@ -215,6 +269,8 @@ window.__ModuleLoader__.load({
           base: '#071417',
           layer1: '#0e2429',
           layer2: '#153138',
+          layer3: '#1c3e46',
+          layer4: '#234b54',
           overlay: '#102a30',
           border1: '#1d3b41',
           border2: '#2a4f57',
@@ -235,6 +291,8 @@ window.__ModuleLoader__.load({
           base: '#faf6ef',
           layer1: '#fffdf8',
           layer2: '#f2e9db',
+          layer3: '#e8dcc9',
+          layer4: '#ded0b9',
           overlay: '#fffdf8',
           border1: '#e6d9c5',
           border2: '#d3c0a4',
@@ -251,6 +309,8 @@ window.__ModuleLoader__.load({
           base: '#16110c',
           layer1: '#221a13',
           layer2: '#2c2218',
+          layer3: '#372a1e',
+          layer4: '#423325',
           overlay: '#241b13',
           border1: '#3a2c20',
           border2: '#4e3b2a',
@@ -271,6 +331,8 @@ window.__ModuleLoader__.load({
           base: '#f2f8f3',
           layer1: '#ffffff',
           layer2: '#e5f0e6',
+          layer3: '#d6e6d8',
+          layer4: '#c8dccb',
           overlay: '#ffffff',
           border1: '#d3e4d5',
           border2: '#b2cfb7',
@@ -287,6 +349,8 @@ window.__ModuleLoader__.load({
           base: '#0a130e',
           layer1: '#112019',
           layer2: '#182c21',
+          layer3: '#20392b',
+          layer4: '#284635',
           overlay: '#12271c',
           border1: '#234032',
           border2: '#315544',
@@ -307,6 +371,8 @@ window.__ModuleLoader__.load({
           base: '#f7f4fc',
           layer1: '#ffffff',
           layer2: '#efe8f9',
+          layer3: '#e3d9f4',
+          layer4: '#d7cbed',
           overlay: '#ffffff',
           border1: '#e0d6f2',
           border2: '#c6b4e4',
@@ -323,6 +389,8 @@ window.__ModuleLoader__.load({
           base: '#0b0816',
           layer1: '#151024',
           layer2: '#1f1735',
+          layer3: '#2a2046',
+          layer4: '#342856',
           overlay: '#181229',
           border1: '#2e2447',
           border2: '#413262',
@@ -381,10 +449,12 @@ window.__ModuleLoader__.load({
       }
 
       const glass = GLASS[direction] ?? GLASS.darkText;
+      const solid = SOLID_SURFACE[direction] ?? SOLID_SURFACE.darkText;
       const text = textColors === undefined || textColors === null ? { primary: glass.text, muted: glass.muted } : textColors;
       const transparency = clamp(panel, 0, MAX_PANEL);
       const tokens = {
         [TOKEN.base]: { light: 'transparent', dark: 'transparent' },
+        [TOKEN.menuFill]: { light: solid.menuFill, dark: solid.menuFill },
         // Both scheme slots carry the same value: the text answers to the wallpaper.
         [TOKEN.text]: { light: text.primary, dark: text.primary },
         [TOKEN.muted]: { light: text.muted, dark: text.muted },
@@ -397,8 +467,9 @@ window.__ModuleLoader__.load({
         [TOKEN.disabled]: { light: text.muted, dark: text.muted },
       };
 
-      for (const key of ['layer1', 'layer2', 'overlay', 'sidebar']) {
-        const alpha = clamp(1 - transparency * SURFACE_FACTORS[key], SURFACE_FLOOR, 0.98);
+      for (const key of ['layer1', 'layer2', 'layer3', 'layer4', 'overlay', 'sidebar']) {
+        const floor = SURFACE_FLOORS[key] ?? SURFACE_FLOOR;
+        const alpha = clamp(1 - transparency * SURFACE_FACTORS[key], floor, 0.98);
         tokens[TOKEN[key]] = { light: withAlpha(glass[key], alpha), dark: withAlpha(glass[key], alpha) };
       }
 
@@ -424,29 +495,44 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Average brightness of a wallpaper, 0 (black) to 1 (white), reduced to one
-     * pixel. Cross-origin images without CORS headers taint the canvas, so the
-     * result is `null` there and the caller falls back to the appearance scheme.
+     * Alpha-weighted average brightness of a wallpaper, 0 (black) to 1 (white),
+     * sampled across a 16×16 grid so transparent pixels do not skew the reading
+     * dark and high-frequency detail does not alias on a single pixel. Cross-origin
+     * images without CORS headers taint the canvas, so the result is `null` there
+     * and the caller falls back to the appearance scheme.
      */
     function measureLuminance(src) {
       return new Promise((resolve) => {
         const image = new Image();
         image.crossOrigin = 'anonymous';
         image.onload = () => {
+          const canvas = document.createElement('canvas');
           try {
-            const canvas = document.createElement('canvas');
-            canvas.width = 1;
-            canvas.height = 1;
+            const size = 16;
+            canvas.width = size;
+            canvas.height = size;
             const context = canvas.getContext('2d');
             if (context === null) {
               resolve(null);
               return;
             }
-            context.drawImage(image, 0, 0, 1, 1);
-            const data = context.getImageData(0, 0, 1, 1).data;
-            resolve((0.2126 * data[0] + 0.7152 * data[1] + 0.0722 * data[2]) / 255);
+            context.drawImage(image, 0, 0, size, size);
+            const data = context.getImageData(0, 0, size, size).data;
+            let weightedSum = 0;
+            let totalWeight = 0;
+            for (let index = 0; index < data.length; index += 4) {
+              const alpha = data[index + 3] / 255;
+              if (alpha <= 0.01) continue;
+              const lum = (0.2126 * data[index] + 0.7152 * data[index + 1] + 0.0722 * data[index + 2]) / 255;
+              weightedSum += lum * alpha;
+              totalWeight += alpha;
+            }
+            resolve(totalWeight > 0 ? weightedSum / totalWeight : null);
           } catch (error) {
             resolve(null);
+          } finally {
+            canvas.width = 0;
+            canvas.height = 0;
           }
         };
         image.onerror = () => resolve(null);
@@ -553,23 +639,28 @@ window.__ModuleLoader__.load({
         const height = Math.max(1, Math.round(decoded.height * scale));
         const transparent = hasTransparency(decoded.source, decoded.width, decoded.height);
         const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const context = canvas.getContext('2d');
-        if (context === null) throw new Error('decodeFailed');
-        context.drawImage(decoded.source, 0, 0, width, height);
+        try {
+          canvas.width = width;
+          canvas.height = height;
+          const context = canvas.getContext('2d');
+          if (context === null) throw new Error('decodeFailed');
+          context.drawImage(decoded.source, 0, 0, width, height);
 
-        let blob = null;
-        if (transparent) {
-          blob = await canvasToBlob(canvas, 'image/webp', 0.92);
-          if (blob !== null && blob.type !== 'image/webp') blob = null;
-          if (blob === null) blob = await canvasToBlob(canvas, 'image/png');
-        } else {
-          blob = await canvasToBlob(canvas, 'image/jpeg', 0.92);
+          let blob = null;
+          if (transparent) {
+            blob = await canvasToBlob(canvas, 'image/webp', 0.92);
+            if (blob !== null && blob.type !== 'image/webp') blob = null;
+            if (blob === null) blob = await canvasToBlob(canvas, 'image/png');
+          } else {
+            blob = await canvasToBlob(canvas, 'image/jpeg', 0.92);
+          }
+          if (blob === null) throw new Error('decodeFailed');
+          if (blob.size > MAX_BLOB_BYTES) throw new Error('tooLarge');
+          return { blob, width, height, transparent };
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
         }
-        if (blob === null) throw new Error('decodeFailed');
-        if (blob.size > MAX_BLOB_BYTES) throw new Error('tooLarge');
-        return { blob, width, height, transparent };
       } finally {
         decoded.close();
       }
@@ -847,6 +938,9 @@ window.__ModuleLoader__.load({
         background: var(--dsw-alias-bg-layer-2);
       }
       .dsh-skins__note { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+      @media (prefers-reduced-motion: reduce) {
+        .dsh-skins__tile, .dsh-skins__btn, .dsh-skins__seg-btn { transition: none; }
+      }
     `;
 
     function apply(ctx) {
@@ -857,6 +951,11 @@ window.__ModuleLoader__.load({
       let layerOff = null;
       let styleElement = null;
       let persistTimer = null;
+      let layerTimer = null;
+      let applyingLayer = false;
+      let lastPaintedCss = null;
+      let disposed = false;
+      let wallpaperSeq = 0;
 
       const scheme = () => {
         const snapshot = ctx.theme.getTheme();
@@ -868,126 +967,432 @@ window.__ModuleLoader__.load({
       const directionOf = (state) => resolveDirection(state.shade, state.luminance, scheme());
 
       /**
-       * Backdrop layers — the modal mask and the panel surface sitting on it — get a
-       * frosted fill. Detecting the backdrop (a viewport-sized layer that already
-       * paints a scrim) turned out to be far more reliable than guessing which
-       * element is "the panel": the settings panel can be nearly viewport-sized.
+       * Backdrop layers (viewport-sized modal/drawer masks) get a frosted veil, while
+       * dialog boards, drawers, and floating popups receive opaque stepped surfaces
+       * with scoped background tokens so overlapping config pages never bleed through.
        */
       const BACKDROP_ATTR = 'data-dsh-skins-backdrop';
-      let scanTimer = null;
-      let lastScanAt = 0;
-      /**
-       * Markers are sticky: once a layer is frosted it keeps the frost until it leaves
-       * the document. A modal reveals itself with an opacity/scale animation, so a
-       * fresh match each scan would add and drop the blur frame by frame — the
-       * "shimmering between see-through and blurred" this replaced.
-       */
-      const markedBackdrops = new Set();
+      const SURFACE_ATTR = 'data-dsh-skins-surface';
+      const DIALOG_SELECTOR = "[role='dialog'], [role='alertdialog'], dialog[open], [data-shortcut-modal]";
+      const OVERLAY_HINT_SELECTOR = "[class*='_overlayLayer'], [class*='_drawerMask']";
+      const PORTAL_OVERLAY_HINT_SELECTOR = "[class*='_mask'], [class*='_backdrop'], [class*='_overlay']";
+      const INTERACTIVE_SELECTOR =
+        "h1, h2, h3, button, input, select, textarea, a[href], [role='tab'], [role='tablist'], [role='switch'], form, fieldset";
+      const NON_VISUAL_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'NOSCRIPT']);
 
-      const stripBackdrops = () => {
+      let scanTimer = null;
+      let scanRaf = null;
+      let lastScanAt = 0;
+      const markedBackdrops = new Set();
+      const markedSurfaces = new Set();
+
+      const stripOverlays = () => {
         for (const element of document.querySelectorAll(`[${BACKDROP_ATTR}]`)) {
           element.removeAttribute(BACKDROP_ATTR);
         }
+        for (const element of document.querySelectorAll(`[${SURFACE_ATTR}]`)) {
+          element.removeAttribute(SURFACE_ATTR);
+        }
         markedBackdrops.clear();
+        markedSurfaces.clear();
       };
 
-      /** Alpha of a computed CSS colour; `1` when it cannot be parsed. */
-      const colorAlpha = (color) => {
-        const match = /^rgba?\(([^)]+)\)$/i.exec(String(color).trim());
-        if (match === null) return 1;
-        const parts = match[1].split(',').map((part) => part.trim());
-        return parts.length >= 4 ? Number(parts[3]) : 1;
+      /** Parse an alpha value (number or percentage) clamped to [0, 1], or `null` if invalid. */
+      const parseAlphaToken = (token) => {
+        const value = String(token).trim();
+        if (value === '') return null;
+        if (value.endsWith('%')) {
+          const pct = parseFloat(value.slice(0, -1));
+          return Number.isFinite(pct) ? clamp(pct / 100, 0, 1) : null;
+        }
+        const num = Number(value);
+        return Number.isFinite(num) ? clamp(num, 0, 1) : null;
       };
 
       /**
-       * A backdrop: fixed or absolute, covering at least 90% of the viewport in both
-       * directions, still taking pointer events, and already painting some scrim of
-       * its own. That excludes app shells (transparent), toast regions (no pointer
-       * events), and ordinary panels that are smaller than the window.
+       * Alpha of a computed CSS colour: handles `transparent`, legacy comma syntax
+       * (`rgba(r, g, b, a)` / `hsla(...)` with numeric or `%` alpha), and CSS Color 4
+       * slash syntax (`rgb(0 0 0 / 0.5)`, `color(srgb 0 0 0 / 50%)`, `oklch(...)`).
+       * Returns `1` for opaque or unparseable non-transparent colours.
        */
-      const looksLikeBackdrop = (element) => {
-        if (!(element instanceof HTMLElement)) return false;
-        const style = getComputedStyle(element);
-        if (style.position !== 'fixed' && style.position !== 'absolute') return false;
-        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
-        if (style.pointerEvents === 'none') return false;
-        const rect = element.getBoundingClientRect();
-        if (rect.width < window.innerWidth * 0.9 || rect.height < window.innerHeight * 0.9) return false;
-        return colorAlpha(style.backgroundColor) > 0.05;
+      const colorAlpha = (color) => {
+        const raw = String(color ?? '').trim().toLowerCase();
+        if (raw === '' || raw === 'transparent') return 0;
+        const slashMatch = /\/\s*([^/\s)]+)\s*\)$/.exec(raw);
+        if (slashMatch !== null) {
+          const parsed = parseAlphaToken(slashMatch[1]);
+          return parsed === null ? 1 : parsed;
+        }
+        const fnMatch = /^(?:rgba|hsla)\(([^)]+)\)$/.exec(raw);
+        if (fnMatch !== null) {
+          const parts = fnMatch[1].split(',').map((part) => part.trim());
+          if (parts.length >= 4) {
+            const parsed = parseAlphaToken(parts[3]);
+            return parsed === null ? 1 : parsed;
+          }
+        }
+        return 1;
       };
 
-      /** Collect a portal root and two levels below it, where masks and panels sit. */
-      const collectCandidates = (root, depth, out) => {
-        if (depth > 2) return;
-        for (const child of root.children) {
-          out.push(child);
-          collectCandidates(child, depth + 1, out);
+      const isVisibleElement = (node) => node instanceof HTMLElement || (node !== null && typeof node === 'object' && node.nodeType === 1);
+
+      const isEffectivelyHidden = (element, style, rect) => {
+        if (!element.isConnected) return true;
+        if (element.hasAttribute('hidden') || element.getAttribute('aria-hidden') === 'true') return true;
+        if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return true;
+        return rect.width < 2 || rect.height < 2;
+      };
+
+      const isPositioned = (style) => style.position === 'fixed' || style.position === 'absolute';
+
+      const coversViewport = (rect, ratio) =>
+        rect.width >= window.innerWidth * ratio && rect.height >= window.innerHeight * ratio;
+
+      const hasDirectText = (element) => {
+        for (const node of element.childNodes) {
+          if (node.nodeType === 3 && String(node.nodeValue ?? '').trim() !== '') return true;
+        }
+        return false;
+      };
+
+      /**
+       * Detect a Pattern-B full-viewport centering wrapper holding a single smaller
+       * modal card (e.g. a dialog container spanning 100vw×100vh around a box).
+       */
+      const findSingleCenteredCard = (container, containerRect) => {
+        if (hasDirectText(container)) return null;
+        let visibleChild = null;
+        let visibleRect = null;
+        for (const child of container.children) {
+          if (!isVisibleElement(child)) continue;
+          const childStyle = getComputedStyle(child);
+          const childRect = child.getBoundingClientRect();
+          if (isEffectivelyHidden(child, childStyle, childRect)) continue;
+          if (visibleChild !== null) return null;
+          visibleChild = child;
+          visibleRect = childRect;
+        }
+        if (visibleChild === null || visibleRect === null) return null;
+        const smallerAxis =
+          visibleRect.width < containerRect.width * 0.92 || visibleRect.height < containerRect.height * 0.92;
+        if (!smallerAxis) return null;
+        if (visibleRect.width < 200 || visibleRect.height < 120) return null;
+        return visibleChild;
+      };
+
+      const isOpacityVisible = (style) => {
+        const value = Number(style.opacity);
+        return !Number.isFinite(value) || value > 0.01;
+      };
+
+      const matchesSafe = (element, selector) => {
+        try {
+          return typeof element.matches === 'function' && element.matches(selector);
+        } catch (error) {
+          return false;
         }
       };
 
-      /**
-       * Frost at most the largest backdrop of each portal: two stacked frosting layers
-       * would double the veil, and a second layer arriving a frame later reads as a jump.
-       */
-      const scanBackdrops = () => {
-        if (styleElement === null) return;
-        if (store.get().wallpaper === null) {
-          stripBackdrops();
+      const hasInteractiveControls = (element) => {
+        try {
+          return typeof element.querySelector === 'function' && element.querySelector(INTERACTIVE_SELECTOR) !== null;
+        } catch (error) {
+          return false;
+        }
+      };
+
+      const containsSurface = (element, nextSurfaces) => {
+        for (const surface of nextSurfaces.keys()) {
+          if (surface !== element && element.contains(surface)) return true;
+        }
+        return false;
+      };
+
+      const collectPortalCandidates = (root, depth, maxDepth, nextSurfaces, out) => {
+        if (depth > maxDepth) return;
+        for (const child of root.children) {
+          if (!isVisibleElement(child)) continue;
+          if (NON_VISUAL_TAGS.has(child.tagName)) continue;
+          if (nextSurfaces.has(child)) continue;
+          out.push(child);
+          collectPortalCandidates(child, depth + 1, maxDepth, nextSurfaces, out);
+        }
+      };
+
+      const classifyOverlayNode = (element, nextBackdrops, nextSurfaces) => {
+        if (nextSurfaces.has(element) || matchesSafe(element, DIALOG_SELECTOR)) return;
+        const style = getComputedStyle(element);
+        if (!isPositioned(style) || style.pointerEvents === 'none' || !isOpacityVisible(style)) return;
+        const rect = element.getBoundingClientRect();
+        if (isEffectivelyHidden(element, style, rect) || !coversViewport(rect, 0.85)) return;
+        const card = findSingleCenteredCard(element, rect);
+        if (card !== null) {
+          nextBackdrops.add(element);
+          nextSurfaces.set(card, 'solid');
           return;
         }
-        for (const element of [...markedBackdrops]) {
-          if (element.isConnected) continue;
-          element.removeAttribute(BACKDROP_ATTR);
-          markedBackdrops.delete(element);
-        }
-        for (const root of document.body.children) {
-          if (root.id === 'root' || root === styleElement) continue;
-          const nodes = [root];
-          collectCandidates(root, 1, nodes);
-          let best = null;
-          let bestArea = 0;
-          for (const element of nodes) {
-            if (!looksLikeBackdrop(element)) continue;
-            const rect = element.getBoundingClientRect();
-            const area = rect.width * rect.height;
-            if (area <= bestArea) continue;
-            bestArea = area;
-            best = element;
+        if (colorAlpha(style.backgroundColor) > 0.05 || matchesSafe(element, PORTAL_OVERLAY_HINT_SELECTOR)) {
+          if (hasInteractiveControls(element) && !containsSurface(element, nextSurfaces)) {
+            nextSurfaces.set(element, 'solid');
+          } else {
+            nextBackdrops.add(element);
           }
-          if (best === null) continue;
-          if (!best.hasAttribute(BACKDROP_ATTR)) best.setAttribute(BACKDROP_ATTR, '');
-          markedBackdrops.add(best);
+        }
+      };
+
+      const isStopBoundary = (node) =>
+        node === null ||
+        node === document.body ||
+        node === document.documentElement ||
+        node.id === 'root' ||
+        matchesSafe(node, "[class*='_frame']");
+
+      /**
+       * Classify all open dialogs, modal/drawer backdrops, full-viewport config sheets,
+       * and floating listboxes across both body portals and `#root`.
+       *
+       * Backdrop marks stay sticky during opacity fades so reveal animations do not
+       * shimmer, while hidden-in-place elements are pruned immediately.
+       */
+      const scanOverlays = () => {
+        if (styleElement === null) return;
+        if (store.get().wallpaper === null) {
+          stripOverlays();
+          return;
+        }
+
+        // Step 1: Prune stale marks (disconnected, hidden in place, collapsed, or wrong mode).
+        for (const element of [...markedBackdrops]) {
+          if (!element.isConnected) {
+            element.removeAttribute(BACKDROP_ATTR);
+            markedBackdrops.delete(element);
+            continue;
+          }
+          const style = getComputedStyle(element);
+          const rect = element.getBoundingClientRect();
+          if (
+            isEffectivelyHidden(element, style, rect) ||
+            style.pointerEvents === 'none' ||
+            !isPositioned(style) ||
+            !coversViewport(rect, 0.8)
+          ) {
+            element.removeAttribute(BACKDROP_ATTR);
+            markedBackdrops.delete(element);
+          }
+        }
+        for (const element of [...markedSurfaces]) {
+          if (!element.isConnected) {
+            element.removeAttribute(SURFACE_ATTR);
+            markedSurfaces.delete(element);
+            continue;
+          }
+          const style = getComputedStyle(element);
+          const rect = element.getBoundingClientRect();
+          const mode = element.getAttribute(SURFACE_ATTR);
+          if (isEffectivelyHidden(element, style, rect) || (mode === 'popup' && !isPositioned(style))) {
+            element.removeAttribute(SURFACE_ATTR);
+            markedSurfaces.delete(element);
+          }
+        }
+
+        const nextBackdrops = new Set();
+        const nextSurfaces = new Map();
+
+        // Step 2: All live dialogs anywhere in the document (portals and `#root`).
+        for (const dialog of document.querySelectorAll(DIALOG_SELECTOR)) {
+          if (!isVisibleElement(dialog)) continue;
+          const style = getComputedStyle(dialog);
+          const rect = dialog.getBoundingClientRect();
+          if (isEffectivelyHidden(dialog, style, rect)) continue;
+
+          if (coversViewport(rect, 0.88)) {
+            const card = findSingleCenteredCard(dialog, rect);
+            if (card !== null) {
+              nextBackdrops.add(dialog);
+              nextSurfaces.set(card, 'solid');
+              continue;
+            }
+          }
+
+          nextSurfaces.set(dialog, 'solid');
+
+          // Check enclosing backdrop ancestor (up to 6 levels, stopping at app frame/root/body).
+          let ancestor = dialog.parentElement;
+          for (let depth = 0; depth < 6 && !isStopBoundary(ancestor); depth += 1) {
+            if (!matchesSafe(ancestor, DIALOG_SELECTOR) && !nextSurfaces.has(ancestor)) {
+              const ancStyle = getComputedStyle(ancestor);
+              if (isPositioned(ancStyle) && ancStyle.pointerEvents !== 'none') {
+                const ancRect = ancestor.getBoundingClientRect();
+                if (!isEffectivelyHidden(ancestor, ancStyle, ancRect) && coversViewport(ancRect, 0.85)) {
+                  nextBackdrops.add(ancestor);
+                  break;
+                }
+              }
+            }
+            ancestor = ancestor.parentElement;
+          }
+
+          // Check preceding sibling scrim (direct sibling or parent's preceding sibling).
+          const siblings = [dialog.previousElementSibling, dialog.parentElement ? dialog.parentElement.previousElementSibling : null];
+          for (const sib of siblings) {
+            if (!isVisibleElement(sib) || matchesSafe(sib, DIALOG_SELECTOR) || nextSurfaces.has(sib)) continue;
+            const sibStyle = getComputedStyle(sib);
+            if (!isPositioned(sibStyle) || sibStyle.pointerEvents === 'none') continue;
+            const sibRect = sib.getBoundingClientRect();
+            if (isEffectivelyHidden(sib, sibStyle, sibRect) || !coversViewport(sibRect, 0.85)) continue;
+            if (colorAlpha(sibStyle.backgroundColor) > 0.02 || !hasDirectText(sib)) {
+              nextBackdrops.add(sib);
+            }
+          }
+        }
+
+        // Step 3a: Non-ARIA modals/sheets inside body portal roots (depth <= 5).
+        for (const root of document.body.children) {
+          if (root.id === 'root' || root === styleElement || NON_VISUAL_TAGS.has(root.tagName)) continue;
+          const nodes = [root];
+          collectPortalCandidates(root, 1, 5, nextSurfaces, nodes);
+          for (const element of nodes) {
+            classifyOverlayNode(element, nextBackdrops, nextSurfaces);
+          }
+        }
+
+        // Step 3b: `#root`-mounted mobile drawers and shell overlay layers.
+        const appRoot = document.getElementById('root');
+        if (appRoot !== null) {
+          for (const hint of appRoot.querySelectorAll(OVERLAY_HINT_SELECTOR)) {
+            if (!isVisibleElement(hint)) continue;
+            if (matchesSafe(hint, "[class*='_drawerMask']")) {
+              const maskStyle = getComputedStyle(hint);
+              const maskRect = hint.getBoundingClientRect();
+              if (!isEffectivelyHidden(hint, maskStyle, maskRect) && isPositioned(maskStyle) && coversViewport(maskRect, 0.75)) {
+                nextBackdrops.add(hint);
+                const parent = hint.parentElement;
+                if (parent !== null) {
+                  for (const sibling of parent.children) {
+                    if (sibling === hint || !isVisibleElement(sibling)) continue;
+                    if (matchesSafe(sibling, "[class*='_centerCol']")) continue;
+                    const sibStyle = getComputedStyle(sibling);
+                    if (!isPositioned(sibStyle)) continue;
+                    const sibRect = sibling.getBoundingClientRect();
+                    if (
+                      !isEffectivelyHidden(sibling, sibStyle, sibRect) &&
+                      sibRect.width >= 200 &&
+                      sibRect.height >= window.innerHeight * 0.6
+                    ) {
+                      nextSurfaces.set(sibling, 'solid');
+                    }
+                  }
+                }
+              }
+            }
+            if (matchesSafe(hint, "[class*='_overlayLayer']")) {
+              const nodes = [];
+              collectPortalCandidates(hint, 1, 3, nextSurfaces, nodes);
+              for (const element of nodes) {
+                classifyOverlayNode(element, nextBackdrops, nextSurfaces);
+              }
+            }
+          }
+        }
+
+        // Step 3c: Floating listboxes (dropdown/select popups).
+        for (const listbox of document.querySelectorAll("[role='listbox']")) {
+          if (!isVisibleElement(listbox) || nextSurfaces.has(listbox)) continue;
+          const style = getComputedStyle(listbox);
+          if (!isPositioned(style)) continue;
+          const rect = listbox.getBoundingClientRect();
+          if (isEffectivelyHidden(listbox, style, rect)) continue;
+          nextSurfaces.set(listbox, 'popup');
+        }
+
+        // Step 4: Resolve conflicts and deduplicate nested backdrops within a single modal.
+        for (const element of [...nextBackdrops]) {
+          if (nextSurfaces.has(element)) {
+            nextBackdrops.delete(element);
+            continue;
+          }
+          let parent = element.parentElement;
+          while (parent !== null && parent !== document.body && parent !== document.documentElement) {
+            if (nextSurfaces.has(parent)) break;
+            if (nextBackdrops.has(parent)) {
+              nextBackdrops.delete(element);
+              break;
+            }
+            parent = parent.parentElement;
+          }
+        }
+
+        // Step 5: Apply minimal DOM attribute updates.
+        for (const element of nextBackdrops) {
+          if (element.hasAttribute(SURFACE_ATTR)) {
+            element.removeAttribute(SURFACE_ATTR);
+            markedSurfaces.delete(element);
+          }
+          if (!element.hasAttribute(BACKDROP_ATTR)) element.setAttribute(BACKDROP_ATTR, '');
+          markedBackdrops.add(element);
+        }
+        for (const [element, mode] of nextSurfaces) {
+          if (element.hasAttribute(BACKDROP_ATTR)) {
+            element.removeAttribute(BACKDROP_ATTR);
+            markedBackdrops.delete(element);
+          }
+          if (element.getAttribute(SURFACE_ATTR) !== mode) element.setAttribute(SURFACE_ATTR, mode);
+          markedSurfaces.add(element);
+        }
+      };
+
+      const cancelScheduledScan = () => {
+        if (scanTimer !== null) {
+          clearTimeout(scanTimer);
+          scanTimer = null;
+        }
+        if (scanRaf !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(scanRaf);
+          scanRaf = null;
         }
       };
 
       /**
-       * Scans are throttled, but the first one after an idle period runs immediately so
-       * a modal that just opened is frosted on its first frame instead of 180ms later.
+       * Scans are throttled at 150ms when busy, and run on the next animation frame
+       * after an idle period so newly opened modals are isolated immediately.
        */
       const scheduleScan = () => {
-        if (scanTimer !== null) return;
+        if (disposed || scanTimer !== null || scanRaf !== null) return;
         const idle = performance.now() - lastScanAt > 500;
+        if (idle && typeof requestAnimationFrame === 'function') {
+          scanRaf = requestAnimationFrame(() => {
+            scanRaf = null;
+            if (disposed) return;
+            lastScanAt = performance.now();
+            scanOverlays();
+          });
+          return;
+        }
         scanTimer = setTimeout(
           () => {
             scanTimer = null;
+            if (disposed) return;
             lastScanAt = performance.now();
-            scanBackdrops();
+            scanOverlays();
           },
           idle ? 0 : 150,
         );
       };
 
       /**
-       * Rewrite the wallpaper stylesheet. The scrim follows the text colour, text
-       * over the image gets a matching halo, and every open backdrop layer becomes a
-       * frosted surface so Settings cannot blend into the page behind it.
+       * Rewrite the wallpaper stylesheet. Paints wallpaper once on `html`, isolates
+       * dialogs/drawers/popups with opaque stepped surface tokens, and frosts
+       * detected modal/drawer backdrops.
        */
       const paint = (state) => {
         if (styleElement === null) return;
         const wallpaper = state.wallpaper;
         if (wallpaper === null) {
-          styleElement.textContent = '';
-          stripBackdrops();
+          if (lastPaintedCss !== '') {
+            styleElement.textContent = '';
+            lastPaintedCss = '';
+          }
+          stripOverlays();
           return;
         }
         const direction = directionOf(state);
@@ -1001,35 +1406,54 @@ window.__ModuleLoader__.load({
         const halo = lightText
           ? '0 1px 2px rgba(0, 0, 0, 0.5), 0 0 10px rgba(0, 0, 0, 0.22)'
           : '0 1px 2px rgba(255, 255, 255, 0.55), 0 0 10px rgba(255, 255, 255, 0.3)';
-        // A veil, not a paint-over: enough fill to calm the page behind a modal,
-        // low enough that the app is still recognisable through the blur. The user
-        // can dial it down to zero and keep only the blur.
         const veil = clamp(state.veil, 0, 0.9);
         const frost = glassDark ? `rgba(14, 18, 22, ${veil})` : `rgba(250, 250, 251, ${veil})`;
-        // A dialog is its own board. Its surface is a normal panel token (DSH
-        // 0.3.0's Settings modal paints `--dsw-alias-bg-layer-2`), so under a
-        // wallpaper it stays glass and the page reads straight through the
-        // dialog. Paint it (almost) opaque instead; the mask around it keeps
-        // the frost, so the wallpaper only shows outside the dialog.
-        const board = glassDark
-          ? `rgba(14, 18, 22, ${Math.max(veil, 0.93)})`
-          : `rgba(250, 250, 251, ${Math.max(veil, 0.95)})`;
-        styleElement.textContent = `
-          html, body {
+        const fallbackBg = glassDark ? '#0b0e11' : '#f4f6f8';
+        const solid = SOLID_SURFACE[direction] ?? SOLID_SURFACE.darkText;
+        const css = `
+          html {
+            background-color: ${fallbackBg} !important;
             background-image: linear-gradient(rgba(${tint}, ${dim}), rgba(${tint}, ${dim})), url("${cssUrl(wallpaper.value)}") !important;
             background-size: cover !important;
             background-position: center !important;
             background-repeat: no-repeat !important;
             background-attachment: fixed !important;
           }
-          body { text-shadow: ${halo}; }
+          body {
+            background: transparent !important;
+            text-shadow: ${halo};
+          }
+          pre, code, input, textarea, select { text-shadow: none; }
+          [role='dialog'], [role='alertdialog'], dialog[open], [data-shortcut-modal], [${SURFACE_ATTR}], [data-menu-popup], [role='menu'], [role='tooltip'] {
+            --dsw-alias-bg-base: ${solid.base};
+            --dsw-alias-bg-layer-1: ${solid.layer1};
+            --dsw-alias-bg-layer-2: ${solid.layer2};
+            --dsw-alias-bg-layer-3: ${solid.layer3};
+            --dsw-alias-bg-layer-4: ${solid.layer4};
+            --dsw-alias-bg-overlay: ${solid.overlay};
+            --dsw-specific-sidebar-fill: ${solid.sidebar};
+            --dsw-menu-surface-fill: ${solid.menuFill};
+            isolation: isolate;
+            text-shadow: none;
+          }
+          [role='dialog'] *, [role='alertdialog'] *, dialog[open] *, [data-shortcut-modal] *, [${SURFACE_ATTR}] *, [data-menu-popup] *, [role='menu'] *, [role='tooltip'] * {
+            text-shadow: none;
+          }
+          [role='dialog']:not([${BACKDROP_ATTR}]), [role='alertdialog']:not([${BACKDROP_ATTR}]), dialog[open]:not([${BACKDROP_ATTR}]), [${SURFACE_ATTR}='solid'] {
+            background-color: ${solid.base} !important;
+          }
+          [data-menu-popup], [role='menu'], [data-document-portal] [role='listbox'], [${SURFACE_ATTR}='popup'] {
+            background-color: ${solid.menuFill} !important;
+            backdrop-filter: blur(18px) saturate(1.08);
+          }
+          [class*='_pageBar'] {
+            background-color: ${solid.sticky} !important;
+            backdrop-filter: blur(16px) saturate(1.06);
+          }
           [${BACKDROP_ATTR}] {
             background-color: ${frost} !important;
-            backdrop-filter: blur(22px) saturate(1.06);
-            transition: background-color 200ms ease, backdrop-filter 200ms ease;
-          }
-          [role='dialog'][aria-modal='true'] {
-            background-color: ${board} !important;
+            backdrop-filter: blur(16px) saturate(1.06);
+            transition: background-color 160ms ease;
           }
           [${BACKDROP_ATTR}], [${BACKDROP_ATTR}] * { text-shadow: none; }
           /*
@@ -1042,25 +1466,37 @@ window.__ModuleLoader__.load({
           [data-rightbar-fullscreen] [class*='_centerCol'] {
             visibility: hidden;
           }
+          @media (prefers-reduced-motion: reduce) {
+            [${BACKDROP_ATTR}] { transition: none; }
+          }
         `;
+        if (css !== lastPaintedCss) {
+          styleElement.textContent = css;
+          lastPaintedCss = css;
+        }
         scheduleScan();
       };
 
       const applyLayer = (state) => {
-        if (layerOff !== null) {
-          layerOff();
-          layerOff = null;
+        applyingLayer = true;
+        try {
+          if (layerOff !== null) {
+            layerOff();
+            layerOff = null;
+          }
+          const direction = directionOf(state);
+          const tokens = buildTokens(
+            findSkin(state.skin),
+            state.wallpaper !== null,
+            state.panel,
+            direction,
+            resolveTextColors(state, direction),
+          );
+          if (tokens === null) return;
+          layerOff = ctx.theme.overrideTokens('dsh-skins', tokens);
+        } finally {
+          applyingLayer = false;
         }
-        const direction = directionOf(state);
-        const tokens = buildTokens(
-          findSkin(state.skin),
-          state.wallpaper !== null,
-          state.panel,
-          direction,
-          resolveTextColors(state, direction),
-        );
-        if (tokens === null) return;
-        layerOff = ctx.theme.overrideTokens('dsh-skins', tokens);
       };
 
       const applyAll = (state) => {
@@ -1072,12 +1508,11 @@ window.__ModuleLoader__.load({
        * Slider drags repaint the wallpaper immediately but rebuild the token layer
        * only once the drag pauses, so a gesture does not restack the layer per pixel.
        */
-      let layerTimer = null;
       const scheduleLayer = () => {
         if (layerTimer !== null) clearTimeout(layerTimer);
         layerTimer = setTimeout(() => {
           layerTimer = null;
-          applyLayer(store.get());
+          if (!disposed) applyLayer(store.get());
         }, 120);
       };
 
@@ -1087,6 +1522,13 @@ window.__ModuleLoader__.load({
           persistTimer = null;
           saveState(state);
         }, 320);
+      };
+
+      const flushPersist = () => {
+        if (persistTimer === null) return;
+        clearTimeout(persistTimer);
+        persistTimer = null;
+        saveState(store.get());
       };
 
       /**
@@ -1125,6 +1567,8 @@ window.__ModuleLoader__.load({
 
       /** Show a stored Blob, then measure it so the glass direction fits the new image. */
       const applyWallpaperBlob = (blob) => {
+        if (disposed) return;
+        const seq = ++wallpaperSeq;
         releaseWallpaperUrl();
         wallpaperUrl = URL.createObjectURL(blob);
         const url = wallpaperUrl;
@@ -1134,12 +1578,13 @@ window.__ModuleLoader__.load({
           wallpaper: { kind: 'blob', value: url },
           wallpaperPending: false,
           luminance: null,
+          message: null,
         };
-        store.set(next);
-        applyAll(next);
-        saveState(next);
+        const stored = saveState(next);
+        store.set(stored ? next : { ...next, message: 'storageFull' });
+        applyAll(store.get());
         void measureLuminance(url).then((luminance) => {
-          if (luminance === null) return;
+          if (disposed || seq !== wallpaperSeq || luminance === null) return;
           const current = store.get();
           if (current.wallpaper === null || current.wallpaper.value !== url) return;
           commit({ luminance }, { deferPersist: true });
@@ -1153,21 +1598,26 @@ window.__ModuleLoader__.load({
       const hydrateWallpaper = async () => {
         const initial = store.get();
         if (initial.wallpaper !== null && initial.wallpaper.kind !== 'data' && !initial.wallpaperPending) return;
+        const seq = wallpaperSeq;
         try {
           if (initial.wallpaper !== null && initial.wallpaper.kind === 'data') {
             const response = await fetch(initial.wallpaper.value);
             const blob = await response.blob();
+            if (disposed || seq !== wallpaperSeq) return;
             if (blob.size > 0) {
               await writeWallpaperBlob(blob);
+              if (disposed || seq !== wallpaperSeq) return;
               applyWallpaperBlob(blob);
               return;
             }
-            store.set({ ...store.get(), wallpaper: null, message: null });
-            saveState(store.get());
+            const cleared = { ...store.get(), wallpaper: null, message: null };
+            store.set(cleared);
+            saveState(cleared);
             return;
           }
           if (!initial.wallpaperPending) return;
           const blob = await readWallpaperBlob();
+          if (disposed || seq !== wallpaperSeq) return;
           if (blob instanceof Blob && blob.size > 0) {
             applyWallpaperBlob(blob);
             return;
@@ -1177,16 +1627,19 @@ window.__ModuleLoader__.load({
           store.set(cleared);
           saveState(cleared);
         } catch (error) {
+          if (disposed || seq !== wallpaperSeq) return;
           store.set({ ...store.get(), message: 'storageUnavailable' });
         }
       };
 
-      // Our own layer rebuilds also emit theme/change, so only an actual light/dark
-      // switch may rebuild the layer; every emission still repaints the stylesheet.
+      // Our own layer rebuilds also emit theme/change synchronously; ignore those
+      // re-entrant emissions so `paint()` runs once per change, and only rebuild the
+      // token layer when the light/dark appearance actually switches.
       let lastScheme = scheme();
       ctx.effect(
         () =>
           ctx.on('theme/change', () => {
+            if (applyingLayer || disposed) return;
             const next = scheme();
             const switched = next !== lastScheme;
             lastScheme = next;
@@ -1203,9 +1656,10 @@ window.__ModuleLoader__.load({
       const backfillLuminance = () => {
         const state = store.get();
         if (state.wallpaper === null || state.luminance !== null) return;
+        const seq = wallpaperSeq;
         const source = state.wallpaper.value;
         void measureLuminance(source).then((luminance) => {
-          if (luminance === null) return;
+          if (disposed || seq !== wallpaperSeq || luminance === null) return;
           const current = store.get();
           if (current.wallpaper === null || current.wallpaper.value !== source) return;
           commit({ luminance }, { deferPersist: true });
@@ -1213,55 +1667,137 @@ window.__ModuleLoader__.load({
       };
 
       ctx.effect(() => {
+        disposed = false;
         const element = document.createElement('style');
         element.setAttribute('data-dsh-skins', 'wallpaper');
         document.head.appendChild(element);
         styleElement = element;
+        lastPaintedCss = null;
+        const onPageHide = () => flushPersist();
+        window.addEventListener('pagehide', onPageHide);
         applyAll(store.get());
         backfillLuminance();
         void hydrateWallpaper();
         return () => {
+          flushPersist();
+          disposed = true;
+          wallpaperSeq += 1;
+          window.removeEventListener('pagehide', onPageHide);
           element.remove();
           styleElement = null;
+          lastPaintedCss = null;
           releaseWallpaperUrl();
-          if (persistTimer !== null) {
-            clearTimeout(persistTimer);
-            persistTimer = null;
-          }
           if (layerTimer !== null) {
             clearTimeout(layerTimer);
             layerTimer = null;
           }
           if (layerOff !== null) {
-            layerOff();
+            applyingLayer = true;
+            try {
+              layerOff();
+            } finally {
+              applyingLayer = false;
+            }
             layerOff = null;
           }
-          if (scanTimer !== null) {
-            clearTimeout(scanTimer);
-            scanTimer = null;
-          }
-          stripBackdrops();
+          cancelScheduledScan();
+          stripOverlays();
         };
       }, 'skins: wallpaper stylesheet');
 
+      const nodeHasOverlayInterest = (node) => {
+        if (!isVisibleElement(node)) return false;
+        if (
+          matchesSafe(node, DIALOG_SELECTOR) ||
+          matchesSafe(node, OVERLAY_HINT_SELECTOR) ||
+          matchesSafe(node, "[role='listbox']") ||
+          node.hasAttribute(BACKDROP_ATTR) ||
+          node.hasAttribute(SURFACE_ATTR)
+        ) {
+          return true;
+        }
+        try {
+          return (
+            typeof node.querySelector === 'function' &&
+            node.querySelector(
+              `${DIALOG_SELECTOR}, ${OVERLAY_HINT_SELECTOR}, [role='listbox'], [${BACKDROP_ATTR}], [${SURFACE_ATTR}]`,
+            ) !== null
+          );
+        } catch (error) {
+          return false;
+        }
+      };
+
+      const isTargetInsideOverlay = (target) => {
+        if (!isVisibleElement(target)) return false;
+        if (target.hasAttribute(BACKDROP_ATTR) || target.hasAttribute(SURFACE_ATTR)) return true;
+        if (
+          matchesSafe(target, DIALOG_SELECTOR) ||
+          matchesSafe(target, OVERLAY_HINT_SELECTOR) ||
+          matchesSafe(target, "[role='listbox']")
+        ) {
+          return true;
+        }
+        try {
+          if (typeof target.closest === 'function') {
+            return (
+              target.closest(
+                `${DIALOG_SELECTOR}, ${OVERLAY_HINT_SELECTOR}, [role='listbox'], [${BACKDROP_ATTR}], [${SURFACE_ATTR}]`,
+              ) !== null
+            );
+          }
+        } catch (error) {
+          // Fall through to ancestor walk.
+        }
+        return false;
+      };
+
+      const isRelevantMutation = (mutations) => {
+        const appRoot = document.getElementById('root');
+        for (const mutation of mutations) {
+          const target = mutation.target;
+          if (target === document.body) return true;
+          if (mutation.type === 'attributes' && mutation.attributeName === 'data-rightbar-fullscreen') return true;
+          if (appRoot === null || !appRoot.contains(target)) return true;
+          if (isTargetInsideOverlay(target)) return true;
+          if (mutation.type === 'childList') {
+            for (const node of mutation.addedNodes) {
+              if (nodeHasOverlayInterest(node)) return true;
+            }
+            for (const node of mutation.removedNodes) {
+              if (nodeHasOverlayInterest(node)) return true;
+            }
+          }
+        }
+        return false;
+      };
+
       /**
-       * Backdrop layers open and close as portals appended beside `#root`, so the
-       * scan follows document mutations rather than only mount time. Scans are
-       * throttled (first one after idle runs at once), and markings are sticky, so a
-       * modal's reveal animation cannot add and drop the frost frame by frame.
+       * Watch portal subtrees, overlay/dialog/drawer mutations, and viewport resizes
+       * while ignoring ordinary content updates (like streaming chat text) inside `#root`.
        */
       ctx.effect(() => {
-        if (typeof MutationObserver !== 'function') return undefined;
-        const observer = new MutationObserver(() => {
+        const onResize = () => {
           if (store.get().wallpaper !== null) scheduleScan();
+        };
+        window.addEventListener('resize', onResize, { passive: true });
+        if (typeof MutationObserver !== 'function') {
+          return () => window.removeEventListener('resize', onResize);
+        }
+        const observer = new MutationObserver((mutations) => {
+          if (store.get().wallpaper === null) return;
+          if (isRelevantMutation(mutations)) scheduleScan();
         });
         observer.observe(document.body, {
           childList: true,
           subtree: true,
           attributes: true,
-          attributeFilter: ['style', 'class', 'hidden', 'aria-hidden'],
+          attributeFilter: ['style', 'class', 'hidden', 'aria-hidden', 'role', 'aria-modal', 'open', 'data-rightbar-fullscreen'],
         });
-        return () => observer.disconnect();
+        return () => {
+          observer.disconnect();
+          window.removeEventListener('resize', onResize);
+        };
       }, 'skins: overlay observer');
 
       function SkinIcon(props) {
@@ -1311,14 +1847,17 @@ window.__ModuleLoader__.load({
           const file = list !== null && list !== undefined && list.length > 0 ? list[0] : null;
           input.value = '';
           if (file === null) return;
+          const seq = ++wallpaperSeq;
           setBusy(true);
           try {
             const prepared = await prepareWallpaper(file);
+            if (disposed || seq !== wallpaperSeq) return;
             await writeWallpaperBlob(prepared.blob);
-            releaseWallpaperUrl();
+            if (disposed || seq !== wallpaperSeq) return;
             applyWallpaperBlob(prepared.blob);
             setUrl('');
           } catch (error) {
+            if (disposed || seq !== wallpaperSeq) return;
             const code = error !== null && error !== undefined ? String(error.message ?? '') : '';
             const quota = error !== null && error !== undefined && error.name === 'QuotaExceededError';
             let reason = 'readFailed';
@@ -1328,7 +1867,7 @@ window.__ModuleLoader__.load({
             else if (code === 'storageUnavailable') reason = 'storageUnavailable';
             commit({ message: reason });
           } finally {
-            setBusy(false);
+            if (!disposed) setBusy(false);
           }
         };
 
@@ -1347,6 +1886,7 @@ window.__ModuleLoader__.load({
           }
           // A remote URL replaces any stored blob, so release both the object URL and
           // the IndexedDB record before committing the new source.
+          const seq = ++wallpaperSeq;
           releaseWallpaperUrl();
           void deleteWallpaperBlob().catch(() => {});
           // Remote images without CORS cannot be measured; the auto mode then follows
@@ -1354,8 +1894,8 @@ window.__ModuleLoader__.load({
           if (commit({ wallpaper: { kind: 'url', value }, wallpaperPending: false, luminance: null, message: null })) {
             setUrl('');
             void measureLuminance(value).then((luminance) => {
+              if (disposed || seq !== wallpaperSeq || luminance === null) return;
               const current = store.get();
-              if (luminance === null) return;
               if (current.wallpaper === null || current.wallpaper.value !== value) return;
               commit({ luminance }, { deferPersist: true });
             });
@@ -1394,17 +1934,17 @@ window.__ModuleLoader__.load({
                       'span',
                       { key: 'preview', className: 'dsh-skins__preview', 'aria-hidden': true },
                       h('span', {
-                        style: { background: lightPalette === null ? 'var(--dsw-alias-bg-layer-2)' : lightPalette.base },
+                        style: { background: lightPalette === null ? '#f7f8fa' : lightPalette.base },
                       }),
                       h('span', {
-                        style: { background: lightPalette === null ? 'var(--dsw-alias-border-l1)' : lightPalette.brand },
+                        style: { background: lightPalette === null ? '#4d6bfe' : lightPalette.brand },
                       }),
                       h('span', {
-                        style: { background: darkPalette === null ? 'var(--dsw-alias-bg-base)' : darkPalette.base },
+                        style: { background: darkPalette === null ? '#151517' : darkPalette.base },
                       }),
                       h('span', {
                         style: {
-                          background: darkPalette === null ? 'var(--dsw-alias-brand-primary)' : darkPalette.brand,
+                          background: darkPalette === null ? '#6b8aff' : darkPalette.brand,
                         },
                       }),
                     ),
@@ -1430,6 +1970,7 @@ window.__ModuleLoader__.load({
                     type: 'file',
                     accept: 'image/*',
                     className: 'dsh-skins__file',
+                    disabled: busy,
                     onChange: chooseFile,
                   }),
                 ),
@@ -1463,6 +2004,7 @@ window.__ModuleLoader__.load({
                         type: 'button',
                         className: 'dsh-skins__btn',
                         onClick: () => {
+                          wallpaperSeq += 1;
                           releaseWallpaperUrl();
                           void deleteWallpaperBlob().catch(() => {});
                           commit({ wallpaper: null, wallpaperPending: false, luminance: null, message: null });

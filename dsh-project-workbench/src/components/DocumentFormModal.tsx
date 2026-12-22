@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
 import { LoaderCircle, Paperclip, X } from 'lucide-react';
 import {
   DOCUMENT_STATUS_LABELS,
@@ -21,6 +21,7 @@ interface DocumentFormModalProps {
   open: boolean;
   onClose: () => void;
   document?: ProjectDocument | null;
+  initialFile?: File | null;
 }
 
 interface DocumentFormState {
@@ -46,7 +47,26 @@ function parseTags(value: string): string[] {
   ).slice(0, 8);
 }
 
-export function DocumentFormModal({ open, onClose, document }: DocumentFormModalProps) {
+function filenameStem(fileName: string): string {
+  const trimmed = fileName.trim();
+  const dot = trimmed.lastIndexOf('.');
+  return dot > 0 ? trimmed.slice(0, dot) : trimmed;
+}
+
+function normalizeClipboardFile(file: File): File {
+  const rawName = (file.name || '').trim();
+  if (rawName && rawName.toLowerCase() !== 'image.png' && rawName.toLowerCase() !== 'blob') {
+    return file;
+  }
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const extFromMime = file.type.startsWith('image/') ? file.type.slice(6).replace('jpeg', 'jpg') : '';
+  const ext = extFromMime && /^[a-z0-9]{1,8}$/i.test(extFromMime) ? extFromMime.toLowerCase() : 'png';
+  return new File([file], `clipboard-${stamp}.${ext}`, { type: file.type || 'image/png' });
+}
+
+export function DocumentFormModal({ open, onClose, document, initialFile }: DocumentFormModalProps) {
   const { activeProject, saveDocument, storageMode } = useWorkspace();
   const toast = useToast();
   const isEditing = Boolean(document);
@@ -65,14 +85,16 @@ export function DocumentFormModal({ open, onClose, document }: DocumentFormModal
   const [file, setFile] = useState<File | null>(null);
   const [removeAttachment, setRemoveAttachment] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
     setError(null);
-    setFile(null);
+    setFile(!document && initialFile ? initialFile : null);
     setRemoveAttachment(false);
     setSaving(false);
+    setDragOver(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
     setForm(
       document
@@ -88,7 +110,7 @@ export function DocumentFormModal({ open, onClose, document }: DocumentFormModal
             tags: document.tags.join(', '),
           }
         : {
-            title: '',
+            title: initialFile ? filenameStem(initialFile.name).slice(0, 100) : '',
             description: '',
             type: 'requirement',
             status: 'draft',
@@ -99,7 +121,58 @@ export function DocumentFormModal({ open, onClose, document }: DocumentFormModal
             tags: '',
           },
     );
-  }, [activeProject?.owner, document, open]);
+  }, [activeProject?.owner, document, initialFile, open]);
+
+  const applySelectedFile = useCallback(
+    (selected: File | null, sourceLabel?: string) => {
+      if (!selected) return;
+      if (selected.size === 0) {
+        setFile(null);
+        setError('不能上传空文件');
+        return;
+      }
+      if (selected.size > MAX_DOCUMENT_BYTES) {
+        setFile(null);
+        setError(`附件超过 ${Math.round(MAX_DOCUMENT_BYTES / (1024 * 1024))} MB 限制`);
+        return;
+      }
+      setError(null);
+      setFile(selected);
+      setRemoveAttachment(false);
+      if (!document) {
+        setForm((previous) =>
+          previous.title.trim()
+            ? previous
+            : { ...previous, title: filenameStem(selected.name).slice(0, 100) },
+        );
+      }
+      if (sourceLabel) toast.info(`${sourceLabel}：${selected.name}`);
+    },
+    [document, toast],
+  );
+
+  // Support Ctrl+V pasting screenshots or files directly while the modal is open.
+  useEffect(() => {
+    if (!open || saving || storageMode !== 'filesystem') return;
+    function handlePaste(event: ClipboardEvent) {
+      const clipboard = event.clipboardData;
+      if (!clipboard) return;
+      let candidate: File | null = clipboard.files?.[0] ?? null;
+      if (!candidate && clipboard.items) {
+        for (const item of Array.from(clipboard.items)) {
+          if (item.kind === 'file') {
+            candidate = item.getAsFile();
+            if (candidate) break;
+          }
+        }
+      }
+      if (!candidate) return;
+      event.preventDefault();
+      applySelectedFile(normalizeClipboardFile(candidate), '已从剪贴板添加附件');
+    }
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [applySelectedFile, open, saving, storageMode]);
 
   function update<K extends keyof DocumentFormState>(key: K, value: DocumentFormState[K]) {
     setForm((previous) => ({ ...previous, [key]: value }));
@@ -113,20 +186,16 @@ export function DocumentFormModal({ open, onClose, document }: DocumentFormModal
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const selected = event.target.files?.[0] ?? null;
     event.target.value = '';
-    if (!selected) return;
-    if (selected.size === 0) {
-      setFile(null);
-      setError('不能上传空文件');
-      return;
-    }
-    if (selected.size > MAX_DOCUMENT_BYTES) {
-      setFile(null);
-      setError(`附件超过 ${Math.round(MAX_DOCUMENT_BYTES / (1024 * 1024))} MB 限制`);
-      return;
-    }
-    setError(null);
-    setFile(selected);
-    setRemoveAttachment(false);
+    applySelectedFile(selected);
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    setDragOver(false);
+    if (fileDisabled) return;
+    const dropped = event.dataTransfer.files?.[0] ?? null;
+    applySelectedFile(dropped, '已选择拖拽文件');
   }
 
   function handleRemoveAttachmentToggle(checked: boolean) {
@@ -359,7 +428,24 @@ export function DocumentFormModal({ open, onClose, document }: DocumentFormModal
           <span className="htw-field-hint">最多保留 8 个标签，方便检索与归档。</span>
         </label>
 
-        <div className="htw-field htw-doc-attachment-field">
+        <div
+          className={`htw-field htw-doc-attachment-field${dragOver ? ' htw-is-dragover' : ''}`}
+          onDragEnter={(event) => {
+            event.preventDefault();
+            if (!fileDisabled && event.dataTransfer.types.includes('Files')) setDragOver(true);
+          }}
+          onDragOver={(event) => {
+            event.preventDefault();
+            if (!fileDisabled && event.dataTransfer.types.includes('Files')) {
+              event.dataTransfer.dropEffect = 'copy';
+              if (!dragOver) setDragOver(true);
+            }
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragOver(false);
+          }}
+          onDrop={handleDrop}
+        >
           <span className="htw-field-label">文档原文件</span>
           {document?.attachment ? (
             <div className="htw-doc-current-file">
@@ -388,7 +474,7 @@ export function DocumentFormModal({ open, onClose, document }: DocumentFormModal
           />
           <span className="htw-field-hint">
             {storageMode === 'filesystem'
-              ? `原文件保存在当前项目文件夹的 documents/ 子目录；单个文件不超过 ${maxMb} MB。可在线预览 PDF、常见图片和文本文件，其他格式可下载后查看。`
+              ? `支持拖拽文件到此处，或直接 Ctrl+V 粘贴截图。原文件保存在项目文件夹 documents/ 子目录；单个文件不超过 ${maxMb} MB。`
               : '文件存储暂不可用，当前只能保存文档登记信息；恢复文件存储后可重新编辑并上传附件。'}
           </span>
 

@@ -15,7 +15,9 @@ import {
 } from 'lucide-react';
 import { EmptyState } from '../components/EmptyState';
 import { GanttChart } from '../components/GanttChart';
+import { MilestoneFormModal } from '../components/MilestoneFormModal';
 import { ProgressChart } from '../components/ProgressChart';
+import { useToast } from '../components/Toast';
 import { MILESTONE_STATUS_LABELS } from '../constants';
 import { leafMilestones } from '../lib/hierarchy';
 import {
@@ -26,11 +28,13 @@ import {
   todayISO,
 } from '../lib/format';
 import {
+  applyMilestonePatch,
   computeProgress,
   forecastCompletion,
   getProjectHealth,
   getProjectInsights,
   milestoneAttention,
+  parentDateMismatch,
   plannedProgress,
 } from '../lib/project';
 import { useWorkspace } from '../store/WorkspaceContext';
@@ -124,9 +128,16 @@ const INSIGHT_ICONS = {
 } as const;
 
 export function ProgressView() {
-  const { activeProject: project } = useWorkspace();
+  const { activeProject: project, updateMilestone, updateMilestoneProgress, alignParentMilestoneDates } =
+    useWorkspace();
   const chrome = useWorkbenchChrome();
+  const toast = useToast();
   const [ganttOpen, setGanttOpen] = useState(false);
+  const [milestoneModal, setMilestoneModal] = useState<{
+    open: boolean;
+    milestone: Milestone | null;
+    initialParentId: string | null;
+  }>({ open: false, milestone: null, initialParentId: null });
 
   const derived = useMemo(() => {
     if (!project) return null;
@@ -301,7 +312,44 @@ export function ProgressView() {
               />
             ) : (
               <>
-                <GanttChart project={project} />
+                <GanttChart
+                  project={project}
+                  zoom={chrome.ganttZoom}
+                  onZoomChange={chrome.setGanttZoom}
+                  onEditMilestone={(milestone) =>
+                    setMilestoneModal({ open: true, milestone, initialParentId: null })
+                  }
+                  onUpdateProgress={(id, nextProgress) => updateMilestoneProgress(id, nextProgress)}
+                  onAlignParentDates={(id) => {
+                    alignParentMilestoneDates(id);
+                    toast.success('已对齐上级节点日期');
+                  }}
+                  onRescheduleMilestone={(id, dates) => {
+                    const target = project.milestones.find((item) => item.id === id);
+                    const nextMilestones = applyMilestonePatch(project.milestones, id, dates);
+                    updateMilestone(id, dates);
+                    const parentId = target?.parentId;
+                    if (
+                      parentId &&
+                      parentDateMismatch({ ...project, milestones: nextMilestones }, parentId)
+                    ) {
+                      toast.info('节点排期已更新，已超出上级节点范围', {
+                        action: {
+                          label: '对齐上级日期',
+                          onClick: () => {
+                            alignParentMilestoneDates(parentId);
+                            toast.success('已扩展上级节点日期');
+                          },
+                        },
+                      });
+                    } else {
+                      toast.success('节点排期已更新');
+                    }
+                  }}
+                  onAddMilestone={(parentId) =>
+                    setMilestoneModal({ open: true, milestone: null, initialParentId: parentId ?? null })
+                  }
+                />
                 <div className="htw-card-footnote">
                   条形范围表示节点的起止时间，填充比例表示完成度；颜色对应当前状态。
                 </div>
@@ -439,6 +487,13 @@ export function ProgressView() {
           <div className="htw-card-footnote">进度快照按日记录，同日多次更新只保留最新值。</div>
         </section>
       </div>
+
+      <MilestoneFormModal
+        open={milestoneModal.open}
+        milestone={milestoneModal.milestone}
+        initialParentId={milestoneModal.initialParentId}
+        onClose={() => setMilestoneModal({ open: false, milestone: null, initialParentId: null })}
+      />
     </div>
   );
 }

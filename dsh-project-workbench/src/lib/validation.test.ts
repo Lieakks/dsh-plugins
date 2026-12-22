@@ -242,3 +242,34 @@ describe('workspace validation: document attachments', () => {
     expect(() => parseWorkspace(badTime)).toThrow(/上传时间/);
   });
 });
+
+describe('workspace validation: todos', () => {
+  it('defaults missing todos to an empty array for backward compatibility', () => {
+    const input = serialisedSeed();
+    delete input.projects[0].todos;
+    const parsed = parseWorkspace(input);
+    expect(parsed.projects[0].todos).toEqual([]);
+  });
+
+  it('preserves valid todos and rejects invalid entries', () => {
+    const valid = serialisedSeed();
+    const parsed = parseWorkspace(valid);
+    expect(parsed.projects[0].todos.length).toBeGreaterThan(0);
+
+    const dup = serialisedSeed();
+    dup.projects[0].todos[1].id = dup.projects[0].todos[0].id;
+    expect(() => parseWorkspace(dup)).toThrow(/待办.*重复/);
+
+    const emptyTitle = serialisedSeed();
+    emptyTitle.projects[0].todos[0].title = '   ';
+    expect(() => parseWorkspace(emptyTitle)).toThrow(/标题不能为空/);
+
+    const badPriority = serialisedSeed();
+    badPriority.projects[0].todos[0].priority = 'urgent';
+    expect(() => parseWorkspace(badPriority)).toThrow(/优先级/);
+
+    const badDate = serialisedSeed();
+    badDate.projects[0].todos[0].dueDate = '2026-02-31';
+    expect(() => parseWorkspace(badDate)).toThrow(/日历日期/);
+  });
+});

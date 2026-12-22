@@ -1,4 +1,23 @@
-import { STORAGE_CLEANUP_KEY, STORAGE_META_KEY } from '../constants';
+import { STORAGE_CLEANUP_KEY, STORAGE_META_KEY, STORAGE_PREFS_KEY } from '../constants';
+
+export type StoredGanttZoom = 'fit' | 'month' | 'week' | 'day';
+
+const VALID_GANTT_ZOOMS = new Set<StoredGanttZoom>(['fit', 'month', 'week', 'day']);
+
+export interface WorkbenchPrefs {
+  /** Whether the main workbench panel expands to full available width. */
+  wideLayout: boolean;
+  /** Last selected Gantt zoom preset. */
+  ganttZoom: StoredGanttZoom;
+  /** Whether the Gantt chart card on Overview starts expanded. */
+  overviewGanttOpen: boolean;
+}
+
+const DEFAULT_PREFS: WorkbenchPrefs = {
+  wideLayout: false,
+  ganttZoom: 'fit',
+  overviewGanttOpen: true,
+};
 
 export interface LocalCacheMeta {
   /** The browser cache may contain edits not confirmed as saved in the project folders. */
@@ -90,5 +109,46 @@ export function writePendingAttachmentDeletions(
     storage.setItem(STORAGE_CLEANUP_KEY, JSON.stringify(entries));
   } catch {
     // The cleanup journal is best-effort; a full localStorage must not break saves.
+  }
+}
+
+export function readWorkbenchPrefs(storage: MetaReader | null): WorkbenchPrefs {
+  if (storage === null) return { ...DEFAULT_PREFS };
+  try {
+    const raw = storage.getItem(STORAGE_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_PREFS };
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return { ...DEFAULT_PREFS };
+    }
+    const record = parsed as Record<string, unknown>;
+    const rawZoom = record.ganttZoom;
+    const ganttZoom: StoredGanttZoom =
+      typeof rawZoom === 'string' && VALID_GANTT_ZOOMS.has(rawZoom as StoredGanttZoom)
+        ? (rawZoom as StoredGanttZoom)
+        : 'fit';
+    return {
+      wideLayout: record.wideLayout === true,
+      ganttZoom,
+      overviewGanttOpen: typeof record.overviewGanttOpen === 'boolean' ? record.overviewGanttOpen : true,
+    };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
+
+export function writeWorkbenchPrefs(storage: MetaWriter | null, prefs: WorkbenchPrefs): void {
+  if (storage === null) return;
+  try {
+    storage.setItem(
+      STORAGE_PREFS_KEY,
+      JSON.stringify({
+        wideLayout: prefs.wideLayout === true,
+        ganttZoom: VALID_GANTT_ZOOMS.has(prefs.ganttZoom) ? prefs.ganttZoom : 'fit',
+        overviewGanttOpen: prefs.overviewGanttOpen !== false,
+      }),
+    );
+  } catch {
+    // UI preferences are best-effort.
   }
 }

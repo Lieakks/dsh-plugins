@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   CalendarDays,
   Check,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   Circle,
@@ -10,6 +12,7 @@ import {
   CornerDownRight,
   Flag,
   ListPlus,
+  ListTodo,
   Pencil,
   Plus,
   Search,
@@ -20,13 +23,14 @@ import { Avatar } from '../components/Avatar';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EmptyState } from '../components/EmptyState';
 import { MilestoneFormModal } from '../components/MilestoneFormModal';
+import { TodoFormModal } from '../components/TodoFormModal';
 import { useToast } from '../components/Toast';
-import { MILESTONE_STATUS_LABELS } from '../constants';
+import { MILESTONE_STATUS_LABELS, TODO_PRIORITY_LABELS } from '../constants';
 import { formatMonthDay, getDeadlineInfo } from '../lib/format';
 import { descendantIds, flattenMilestoneTree } from '../lib/hierarchy';
-import { milestoneAttention } from '../lib/project';
+import { milestoneAttention, parentDateMismatch, sortTodos, todoAttention } from '../lib/project';
 import { useWorkspace } from '../store/WorkspaceContext';
-import type { Milestone, MilestoneStatus } from '../types';
+import type { Milestone, MilestoneStatus, TodoInput, TodoItem } from '../types';
 
 type FilterKey = 'all' | 'attention' | 'in_progress' | 'not_started' | 'completed';
 
@@ -69,21 +73,36 @@ function markerIcon(status: MilestoneStatus) {
 }
 
 export function MilestonesView() {
-  const { activeProject: project, deleteMilestone } = useWorkspace();
+  const { activeProject: project, deleteMilestone, toggleTodo, alignParentMilestoneDates } =
+    useWorkspace();
   const toast = useToast();
   const [filter, setFilter] = useState<FilterKey>('all');
   const [query, setQuery] = useState('');
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [expandedTodos, setExpandedTodos] = useState<Set<string>>(() => new Set());
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Milestone | null>(null);
   const [creatingParentId, setCreatingParentId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Milestone | null>(null);
+  const [todoDraft, setTodoDraft] = useState<Partial<TodoInput> | null>(null);
+  const [todoModalOpen, setTodoModalOpen] = useState(false);
   const addButtonRef = useRef<HTMLButtonElement>(null);
 
   const treeItems = useMemo(
     () => (project ? flattenMilestoneTree(project.milestones) : []),
     [project],
   );
+  const todosByMilestone = useMemo(() => {
+    const map = new Map<string, TodoItem[]>();
+    for (const todo of project?.todos ?? []) {
+      if (!todo.milestoneId) continue;
+      const list = map.get(todo.milestoneId) ?? [];
+      list.push(todo);
+      map.set(todo.milestoneId, list);
+    }
+    for (const [key, list] of map.entries()) map.set(key, sortTodos(list));
+    return map;
+  }, [project?.todos]);
   const titleById = useMemo(
     () => new Map((project?.milestones ?? []).map((milestone) => [milestone.id, milestone.title])),
     [project],
@@ -263,6 +282,10 @@ export function MilestonesView() {
               const deadline = getDeadlineInfo(milestone.dueDate, milestone.status === 'completed');
               const isCollapsed = collapsed.has(milestone.id);
               const parentTitle = milestone.parentId ? titleById.get(milestone.parentId) : undefined;
+              const linkedTodos = todosByMilestone.get(milestone.id) ?? [];
+              const pendingTodos = linkedTodos.filter((todo) => !todo.completed).length;
+              const todosExpanded = expandedTodos.has(milestone.id);
+              const dateMismatch = item.hasChildren ? parentDateMismatch(project, milestone.id) : null;
               return (
                 <li
                   key={milestone.id}
@@ -298,6 +321,25 @@ export function MilestonesView() {
                         <p>{milestone.description || '还没有填写节点说明。'}</p>
                       </div>
                       <div className="htw-row-actions">
+                        <button
+                          type="button"
+                          className="htw-icon-btn"
+                          aria-label={`将「${milestone.title}」加入待办`}
+                          title="加入待办"
+                          onClick={() => {
+                            setTodoDraft({
+                              title: `跟进：${milestone.title}`,
+                              owner: milestone.owner,
+                              dueDate: milestone.dueDate,
+                              milestoneId: milestone.id,
+                              priority:
+                                attention.overdue || milestone.status === 'delayed' ? 'high' : 'medium',
+                            });
+                            setTodoModalOpen(true);
+                          }}
+                        >
+                          <ListTodo size={16} />
+                        </button>
                         <button
                           type="button"
                           className="htw-icon-btn"
@@ -348,6 +390,38 @@ export function MilestonesView() {
                           自动汇总 · {item.childCount} 个子节点
                         </span>
                       ) : null}
+                      {dateMismatch ? (
+                        <button
+                          type="button"
+                          className="htw-milestone-align-btn"
+                          title="子节点日期超出父节点范围，点击一键对齐"
+                          onClick={() => {
+                            alignParentMilestoneDates(milestone.id);
+                            toast.success('已对齐上级节点日期');
+                          }}
+                        >
+                          <ArrowLeftRight size={11} aria-hidden="true" />
+                          日期未包络 · 一键对齐
+                        </button>
+                      ) : null}
+                      {linkedTodos.length > 0 ? (
+                        <button
+                          type="button"
+                          className={`htw-milestone-todos-toggle${todosExpanded ? ' htw-is-open' : ''}`}
+                          aria-expanded={todosExpanded}
+                          onClick={() => {
+                            setExpandedTodos((previous) => {
+                              const next = new Set(previous);
+                              if (next.has(milestone.id)) next.delete(milestone.id);
+                              else next.add(milestone.id);
+                              return next;
+                            });
+                          }}
+                        >
+                          <CheckSquare size={12} aria-hidden="true" />
+                          待办 {pendingTodos}/{linkedTodos.length}
+                        </button>
+                      ) : null}
                       {milestone.status === 'delayed' && !attention.overdue ? (
                         <span className="htw-badge htw-deadline-badge htw-is-delayed">已标记延期</span>
                       ) : null}
@@ -381,6 +455,48 @@ export function MilestonesView() {
                       </div>
                       <strong>{milestone.progress}%</strong>
                     </div>
+
+                    {todosExpanded && linkedTodos.length > 0 ? (
+                      <div className="htw-milestone-todos-wrap">
+                        <ul className="htw-milestone-todos-list">
+                          {linkedTodos.map((todo) => {
+                            const tAttention = todoAttention(todo);
+                            return (
+                              <li
+                                key={todo.id}
+                                className={`htw-milestone-todo-row${todo.completed ? ' htw-is-completed' : ''}`}
+                              >
+                                <button
+                                  type="button"
+                                  className={`htw-todo-check${todo.completed ? ' htw-is-checked' : ''}`}
+                                  role="checkbox"
+                                  aria-checked={todo.completed}
+                                  aria-label={todo.completed ? `标记未完成：${todo.title}` : `完成待办：${todo.title}`}
+                                  onClick={() => toggleTodo(todo.id)}
+                                >
+                                  {todo.completed ? <Check size={11} strokeWidth={3} /> : null}
+                                </button>
+                                <span className="htw-milestone-todo-title">{todo.title}</span>
+                                <span className={`htw-todo-priority htw-priority-${todo.priority}`}>
+                                  {TODO_PRIORITY_LABELS[todo.priority]}
+                                </span>
+                                {todo.dueDate ? (
+                                  <span
+                                    className={`htw-milestone-todo-due${
+                                      tAttention.overdue ? ' htw-is-overdue' : ''
+                                    }`}
+                                  >
+                                    {tAttention.overdue
+                                      ? `逾期${tAttention.overdueDays}天`
+                                      : formatMonthDay(todo.dueDate)}
+                                  </span>
+                                ) : null}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    ) : null}
                   </article>
                 </li>
               );
@@ -394,6 +510,14 @@ export function MilestonesView() {
         onClose={closeForm}
         milestone={editing}
         initialParentId={creatingParentId}
+      />
+      <TodoFormModal
+        open={todoModalOpen}
+        initialDraft={todoDraft}
+        onClose={() => {
+          setTodoModalOpen(false);
+          setTodoDraft(null);
+        }}
       />
       <ConfirmDialog
         open={Boolean(deleteTarget)}

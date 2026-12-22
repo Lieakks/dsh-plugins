@@ -10,14 +10,14 @@ A local-first project management workbench that lives inside the DSH Web UI as a
 
 ## 功能
 
-- **项目总览**：综合进度环、进度基线对比、关键指标、近期节点、风险分布、文档动态与关键周边关系。
-- **进度追踪**：按节点权重加权计算综合进度；有子节点的父节点自动汇总子节点进度与状态；对照计划基线查看实际走势；用滑块或 ±5% 步进按钮更新末级节点完成度；自动记录每日进度快照，并按当前推进速度预测完成时间。支持**展开/收起节点甘特图**，在时间轴上查看各节点的起止日期、状态、逾期情况与完成度填充，父子节点按层级缩进。
-- **项目节点与层级**：新增、编辑、删除节点；点击节点右侧的添加子节点按钮继续拆分，形成父子层级；支持折叠/展开、筛选、搜索和上级节点调整；设置负责人、开始日期、截止日期、阶段、权重、状态与完成度；自动标记逾期与延期节点。
-- **日期衔接**：新建节点时，开始日期默认衔接上一个节点的结束日期，仍可手动修改，减少重复选择。
-- **风险管理**：5×5 风险矩阵（概率 × 影响）、风险值分级、优先处置清单；按等级/状态筛选、搜索；记录应对策略、关联节点与跟踪截止日期。
-- **项目文档**：登记文档类型、状态、版本、负责人、更新日期、标签与在线链接；可把原文件上传到项目文件夹的 `documents/` 子目录，支持在线预览、下载、替换附件和移除附件；按状态筛选、搜索；也支持打开外部文档链接。
+- **全宽模式与全局聚焦**：顶栏一键切换居中 / 全宽布局（`w`）；跨项目「全局聚焦」视图（`g`）汇总所有项目的健康度、待办、逾期/临期节点与高等级风险。
+- **项目总览（含甘特图与待办）**：综合进度环、默认展开的**交互式甘特图**、**项目待办面板**（快速添加、优先级/截止日/关联节点、撤销删除与清理）、近期节点、进度走势、风险分布、文档动态与关键周边关系。
+- **进度追踪与甘特图升级**：按节点权重加权计算综合进度；父节点自动汇总进度与状态；用滑块或 ±5% 步进更新末级节点完成度并记录每日快照预测完成时间。甘特图支持双层日历头、适配/月/周/日缩放、状态快筛、树折叠、联动悬停、点击编辑、拖拽平移/缩放改期、末级节点行内快捷调进度、父子日期包络虚线与一键对齐，以及挂接风险/待办徽标。
+- **项目节点与层级**：新增、编辑、删除节点；添加子节点形成层级树，支持折叠/展开、筛选、搜索、上级调整与内嵌关联待办清单；节点卡片支持一键「加入待办」与父节点日期一键对齐；新节点开始日期默认衔接上一节点结束日期。
+- **风险管理**：5×5 风险矩阵（**点击格子可直接筛选对应风险**）、风险值分级、优先处置清单；按等级/状态/矩阵格子筛选、搜索；风险卡片支持一键「加入待办」；记录应对策略、关联节点与跟踪截止日期。
+- **项目文档**：登记文档元数据与外部链接；可把原文件上传到项目文件夹的 `documents/` 子目录，支持**拖拽文件上传/替换与 `Ctrl+V` 粘贴截图**，在线预览、下载、替换附件和移除附件。
 - **周边关系**：影响力 × 关注度关系地图；记录立场、关系类型、沟通节奏、沟通策略与联系方式；按立场筛选；点击地图圆点直接编辑。
-- **项目文件夹与持久化**：项目数据自动保存到 Host 的项目文件夹；每个项目一个独立文件夹，工作区顺序与当前项目记录在根目录的 `workspace.json` 中；支持更改存储根目录、JSON 导入导出、演示数据恢复，移除的项目文件夹会移入 `_archive` 归档而不是直接删除。
+- **项目文件夹与持久化**：项目数据（含待办）自动保存到 Host 的项目文件夹，根目录 `workspace.json` 记录顺序与当前项目；`revision` 乐观锁检测多标签页/外部修改冲突（HTTP 409，提示重新加载或强制覆盖）；UI 偏好（全宽、甘特图缩放与展开状态）保存在浏览器本地；移除的项目文件夹归档到 `_archive`。
 
 ## 使用
 
@@ -63,7 +63,7 @@ A local-first project management workbench that lives inside the DSH Web UI as a
 - 缓存旁会记录“是否存在尚未确认写入项目文件夹的修改”。保存失败、离线编辑或标签页在保存途中关闭时，下次加载会优先恢复浏览器缓存中的未保存修改并重新写入项目文件夹；日志会在面板顶部提示。
 - 如果 Host 路由或存储目录暂时不可用，界面会提示并回退到浏览器缓存；此时修改不会写入项目文件夹，需要恢复文件存储后刷新页面重试。Host 保存失败时，面板顶部会提供「重试保存」。
 - 工作台是本地单用户插件，不提供 Agent 工具、多人实时协作或跨设备同步；每条文档记录支持一个原文件附件，不保留附件历史版本。文档登记信息、附件文件、节点、风险与周边关系都会随项目文件夹一起归档。
-- 建议同一时间只在一个浏览器标签页中编辑同一工作区：多个标签页同时打开时没有实时冲突合并，后保存的整份工作区快照会覆盖先保存的内容。
+- 多标签页或外部修改同一项目文件夹时，Host 会通过 `revision` 乐观锁返回 HTTP `409` 并在面板顶部显示冲突横幅，可选择「重新加载最新数据」或「强制覆盖保存」（不做自动字段级合并）。
 - 为安全写入项目文件夹，项目 id 仅接受字母、数字、点、下划线和连字符（最长 64 位）；不符合该格式的旧导入数据会在校验时被拒绝，Host 扫描到这类文件夹时会跳过并在面板提示。
 - JSON 导出/导入只包含业务数据，不包含文档附件原文件；需要完整备份请直接归档项目文件夹。
 - 工作台内容主要为中文；入口名称、面板标题和标签页已接入 DSH Locale（`zh` / `en`），其余业务文案暂未完整国际化。
@@ -113,7 +113,7 @@ Client 侧仍只使用 DSH 的 `slots` 与 `locale` 服务；React 与 React DOM
 
 ## English summary
 
-Open **Project workbench** from the DSH sidebar. It provides overview, progress tracking with an expandable Gantt chart, hierarchical milestones with automatic parent roll-ups, a 5×5 risk register, document records with original-file attachments, and a stakeholder influence/interest map. Each project is saved in its own Host folder (default `$DSH_HOME/project-workbench`, configurable via `projectsRoot`): `project.json` for records and `documents/` for uploaded files; the browser keeps a localStorage cache as a fallback, removed projects are archived under `_archive`, and removed/replaced attachment files are deleted with confirmation. Attachments support upload, in-app preview (PDF, common raster images, small text files; other formats download only), download, replacement and removal. JSON export/import carries business data only (not binary attachments). The UI copy is Chinese-first; the panel entry, title, and tabs follow DSH locale (zh/en). No Agent tools, multi-user sync, or attachment version history are included.
+Open **Project workbench** from the DSH sidebar. It features centered/full-width toggling (`w`), a cross-project **Global focus** view (`g`), and six modules: overview (with a default-expanded interactive Gantt chart and quick-add project todos), progress tracking, hierarchical milestones with automatic parent roll-ups, a clickable 5×5 risk matrix, document records with original-file attachments (upload, preview, download, replace, remove, drag-drop, and clipboard paste), and a stakeholder influence/interest map. Each project is saved in its own Host folder (`project.json` and `documents/` under `$DSH_HOME/project-workbench`, configurable via `projectsRoot`) with SHA-256 `revision` HTTP 409 conflict detection (reload or force overwrite) and `_archive` archiving for removed projects. Browser localStorage keeps a fallback cache and UI preferences (`wideLayout`, `ganttZoom`, `overviewGanttOpen`). JSON export/import carries business data only (not binary attachments). The UI copy is Chinese-first; the panel entry, title, tabs, and header actions follow DSH locale (zh/en). No Agent tools, real-time multi-user sync, or attachment version history are included.
 
 ## 许可
 

@@ -6,11 +6,18 @@ import {
 import { riskLevelForScore, riskScore } from '../lib/project';
 import type { Risk } from '../types';
 
-interface RiskMatrixProps {
-  risks: Risk[];
+export interface RiskMatrixCell {
+  probability: number;
+  impact: number;
 }
 
-export function RiskMatrix({ risks }: RiskMatrixProps) {
+interface RiskMatrixProps {
+  risks: Risk[];
+  selectedCell?: RiskMatrixCell | null;
+  onSelectCell?: (cell: RiskMatrixCell | null) => void;
+}
+
+export function RiskMatrix({ risks, selectedCell = null, onSelectCell }: RiskMatrixProps) {
   const active = risks.filter((risk) => risk.status !== 'closed');
   const probabilities = [1, 2, 3, 4, 5];
   const impacts = [5, 4, 3, 2, 1];
@@ -47,22 +54,44 @@ export function RiskMatrix({ risks }: RiskMatrixProps) {
                 const cellRisks = active.filter(
                   (risk) => risk.impact === impact && risk.probability === probability,
                 );
+                const isSelected =
+                  selectedCell?.probability === probability && selectedCell?.impact === impact;
                 const label = `影响${impact}、概率${probability}：风险值 ${score}（${RISK_LEVEL_LABELS[level]}）${
                   cellRisks.length > 0
                     ? `，包含 ${cellRisks.map((risk) => `${risk.title}（${riskScore(risk)}）`).join('、')}`
                     : '，暂无风险'
-                }`;
+                }${onSelectCell ? '。点击筛选' : ''}`;
                 return (
                   <td
                     key={probability}
-                    className={`htw-matrix-cell htw-matrix-${level} ${cellRisks.length > 0 ? 'htw-has-risk' : ''}`}
-                    title={label}
-                    aria-label={label}
+                    className={`htw-matrix-cell htw-matrix-${level}${
+                      cellRisks.length > 0 ? ' htw-has-risk' : ''
+                    }${isSelected ? ' htw-is-selected' : ''}`}
                   >
-                    <span className="htw-matrix-score">{score}</span>
-                    {cellRisks.length > 0 ? (
-                      <span className="htw-matrix-count">{cellRisks.length}</span>
-                    ) : null}
+                    {onSelectCell ? (
+                      <button
+                        type="button"
+                        className="htw-matrix-btn"
+                        aria-pressed={isSelected}
+                        title={label}
+                        aria-label={label}
+                        onClick={() =>
+                          onSelectCell(isSelected ? null : { probability, impact })
+                        }
+                      >
+                        <span className="htw-matrix-score">{score}</span>
+                        {cellRisks.length > 0 ? (
+                          <span className="htw-matrix-count">{cellRisks.length}</span>
+                        ) : null}
+                      </button>
+                    ) : (
+                      <div title={label} aria-label={label}>
+                        <span className="htw-matrix-score">{score}</span>
+                        {cellRisks.length > 0 ? (
+                          <span className="htw-matrix-count">{cellRisks.length}</span>
+                        ) : null}
+                      </div>
+                    )}
                   </td>
                 );
               })}
