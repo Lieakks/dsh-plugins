@@ -85,11 +85,12 @@ window.__ModuleLoader__.load({
       return walletAmount(wallet) > 0;
     }
 
-    /** Sum the recharge and bonus wallets that share one currency. */
+    /** Sum the recharge and bonus wallets that share one currency (or return bonus alone). */
     function totalOf(wallet, bonusWallet) {
+      if (wallet === null || wallet === undefined) return walletAmount(bonusWallet);
       const base = walletAmount(wallet);
       const bonusSharesCurrency =
-        wallet !== null && bonusWallet !== null && (wallet.currency || 'CNY') === (bonusWallet.currency || 'CNY');
+        bonusWallet !== null && bonusWallet !== undefined && (wallet.currency || 'CNY') === (bonusWallet.currency || 'CNY');
       return base + (bonusSharesCurrency ? walletAmount(bonusWallet) : 0);
     }
 
@@ -120,7 +121,7 @@ window.__ModuleLoader__.load({
       const version = release !== null && typeof release === 'object' ? release.version : undefined;
       if (typeof version === 'string' && version !== '') return version;
       if (typeof release === 'string' && release !== '') return release;
-      return '1.0.0';
+      return '1.0.4';
     }
 
     function prefersReducedMotion() {
@@ -166,23 +167,63 @@ window.__ModuleLoader__.load({
       ctx.effect(() => ctx.locale.register(NS, { en: EN, zh: ZH }), 'account balance: dictionaries');
       const t = ctx.locale.bind(NS);
       const store = createStore({ status: 'loading', pending: true, total: 0, at: 0 });
+      let disposed = false;
 
       /** One in-flight read at a time, shared by the poller, the click, and the focus refresh. */
       let inflight = null;
 
-      const metadata = () => ({
-        version: clientVersion(),
-        locale: ctx.locale.getSnapshot().active,
-        timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
-      });
+      const metadata = () => {
+        const locale = ctx.locale.getSnapshot().active;
+        try {
+          const accountUi = typeof ctx.get === 'function' ? ctx.get('accountUi') : undefined;
+          if (accountUi !== undefined && accountUi !== null && typeof accountUi.clientMetadata === 'function') {
+            return accountUi.clientMetadata(locale);
+          }
+        } catch (error) {
+          // Fall back to boot-derived metadata when accountUi is absent or unavailable.
+        }
+        return {
+          version: clientVersion(),
+          locale,
+          timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
+        };
+      };
+
+      const readAccountRemote = () => {
+        try {
+          const remote = typeof ctx.get === 'function' ? ctx.get('remote') : ctx.remote;
+          const account = remote && remote.account;
+          if (account !== undefined && account !== null) return account;
+        } catch (error) {
+          // Fall through to direct associated service lookup.
+        }
+        try {
+          if (typeof ctx.get === 'function') {
+            const direct = ctx.get('remote.account');
+            if (direct !== undefined && direct !== null) return direct;
+          }
+        } catch (error) {
+          // Ignore Cordis access guard error so apply() never aborts slot registration.
+        }
+        return undefined;
+      };
 
       const refresh = () => {
+        if (disposed) return Promise.resolve();
         if (inflight !== null) return inflight;
+        const account = readAccountRemote();
+        if (account === undefined || account === null || typeof account.getBalance !== 'function') {
+          const last = store.get();
+          if (last.status === 'ready') store.set({ ...last, pending: false, stale: true });
+          else store.set({ status: 'error', pending: false, total: 0, at: 0 });
+          return Promise.resolve();
+        }
         const previous = store.get();
         store.set(previous.status === 'ready' ? { ...previous, pending: true } : { ...previous, pending: true, status: 'loading' });
         const run = (async () => {
           try {
-            const result = await ctx.remote.account.getBalance(metadata());
+            const result = await account.getBalance(metadata());
+            if (disposed) return;
             if (result === null || result === undefined || result.ok !== true) {
               throw new Error('balance request refused');
             }
@@ -201,13 +242,14 @@ window.__ModuleLoader__.load({
               status: 'ready',
               wallets,
               bonusWallets,
-              currency: (wallet !== null && wallet.currency) || 'CNY',
+              currency: (wallet !== null && wallet.currency) || (bonusWallet !== null && bonusWallet.currency) || 'CNY',
               total: totalOf(wallet, bonusWallet),
               at: Date.now(),
               stale: false,
               pending: false,
             });
           } catch (error) {
+            if (disposed) return;
             const last = store.get();
             // Keep a readable value through a transient failure; report it in the hint.
             if (last.status === 'ready') store.set({ ...last, pending: false, stale: true });
@@ -228,6 +270,7 @@ window.__ModuleLoader__.load({
       };
 
       ctx.effect(() => {
+        disposed = false;
         refresh();
         const timer = setInterval(() => {
           if (document.visibilityState === 'visible') refresh();
@@ -237,10 +280,52 @@ window.__ModuleLoader__.load({
         };
         document.addEventListener('visibilitychange', onVisibility);
         return () => {
+          disposed = true;
           clearInterval(timer);
           document.removeEventListener('visibilitychange', onVisibility);
         };
       }, 'account balance: refresh loop');
+
+      const listenRemote = (event, handler) => {
+        if (!ctx.remote || typeof ctx.remote.$on !== 'function') return () => {};
+        try {
+          const off = ctx.remote.$on(event, handler);
+          return typeof off === 'function' ? off : () => {};
+        } catch (error) {
+          return () => {};
+        }
+      };
+      ctx.effect(
+        () => listenRemote('deepseek-account/signed-out', () => { refresh(); }),
+        'account balance: signed-out event',
+      );
+      ctx.effect(
+        () => listenRemote('deepseek-account/session-expired', () => { refresh(); }),
+        'account balance: session-expired event',
+      );
+      const listenContext = (event, handler) => {
+        if (typeof ctx.on !== 'function') return () => {};
+        try {
+          const off = ctx.on(event, handler);
+          return typeof off === 'function' ? off : () => {};
+        } catch (error) {
+          return () => {};
+        }
+      };
+      ctx.effect(
+        () => listenContext('account-ui/change', () => { refresh(); }),
+        'account balance: account-ui change event',
+      );
+      ctx.effect(
+        () => listenContext('account-ui/refresh', () => { refresh(); }),
+        'account balance: account-ui refresh event',
+      );
+      ctx.effect(
+        () => listenRemote('credentials/record-updated', (key) => {
+          if (String(key) === 'deepseek-account-platform/default') refresh();
+        }),
+        'account balance: credential event',
+      );
 
       const STYLE = `
         .dsh-account-balance {
@@ -252,9 +337,13 @@ window.__ModuleLoader__.load({
           max-width: 100%;
           height: 26px;
           padding: 0 7px;
-          border: 1px solid transparent;
+          border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent);
           border-radius: 999px;
-          background: transparent;
+          background: linear-gradient(
+            135deg,
+            color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent),
+            transparent 72%
+          );
           color: var(--dsw-alias-label-secondary);
           font: inherit;
           font-size: 12px;
@@ -265,14 +354,6 @@ window.__ModuleLoader__.load({
           cursor: pointer;
           flex: 0 1 auto;
           transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease, color 180ms ease;
-        }
-        .dsh-account-balance {
-          border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent);
-          background: linear-gradient(
-            135deg,
-            color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent),
-            transparent 72%
-          );
         }
         .dsh-account-balance:hover {
           color: var(--dsw-alias-label-primary);
@@ -400,6 +481,15 @@ window.__ModuleLoader__.load({
         }
       `;
 
+      ctx.effect(() => {
+        if (typeof document === 'undefined' || !document.head) return undefined;
+        const element = document.createElement('style');
+        element.setAttribute('data-dsh-account-balance', '');
+        element.textContent = STYLE;
+        document.head.appendChild(element);
+        return () => element.remove();
+      }, 'account balance: stylesheet');
+
       function BalanceIcon() {
         return h(
           'svg',
@@ -468,12 +558,13 @@ window.__ModuleLoader__.load({
           return () => clearTimeout(timer);
         }, [delta]);
 
-        const showBonus = isPositive(bonusWallet) && delta === null;
+        const hasAnyWallet = wallet !== null || isPositive(bonusWallet);
+        const showBonus = wallet !== null && isPositive(bonusWallet) && delta === null;
 
         let text;
         let hint;
         if (ready) {
-          text = wallet === null ? t('noWallet') : currencyAmount({ currency, balance: eased });
+          text = !hasAnyWallet ? t('noWallet') : currencyAmount({ currency, balance: eased });
           const parts = [t('label')];
           if (wallet !== null) parts.push(t('rechargeLabel') + ' ' + currencyAmount(wallet));
           if (isPositive(bonusWallet)) parts.push(t('bonusLabel') + ' ' + currencyAmount(bonusWallet));
@@ -502,47 +593,42 @@ window.__ModuleLoader__.load({
             : (delta.diff < 0 ? MINUS : '+') + symbol + formatAmount(Math.abs(delta.diff));
 
         return h(
-          React.Fragment,
-          null,
-          h('style', { key: 'style' }, STYLE),
-          h(
-            'button',
-            {
-              key: 'chip',
-              type: 'button',
-              className: 'dsh-account-balance',
-              'data-status': state.status,
-              'data-wide': wide ? 'true' : 'false',
-              'data-pending': state.pending === true ? 'true' : 'false',
-              'data-pop': delta !== null ? 'true' : 'false',
-              'data-stale': ready && state.stale === true ? 'true' : undefined,
-              title: hint,
-              'aria-label': hint,
-              'aria-busy': state.status === 'loading',
-              onClick: () => {
-                refresh();
-              },
+          'button',
+          {
+            key: 'chip',
+            type: 'button',
+            className: 'dsh-account-balance',
+            'data-status': state.status,
+            'data-wide': wide ? 'true' : 'false',
+            'data-pending': state.pending === true ? 'true' : 'false',
+            'data-pop': delta !== null ? 'true' : 'false',
+            'data-stale': ready && state.stale === true ? 'true' : undefined,
+            title: hint,
+            'aria-label': hint,
+            'aria-busy': state.status === 'loading',
+            onClick: () => {
+              refresh();
             },
-            h('span', { key: 'dot', className: 'dsh-account-balance__dot', 'aria-hidden': true }),
-            h(BalanceIcon),
-            // A narrow rail cannot fit a figure; the icon carries the state and the hint carries the value.
-            wide
-              ? h(
-                  'span',
-                  { key: delta === null ? 'text' : 'text-' + delta.id, className: 'dsh-account-balance__text' },
-                  text,
-                )
-              : null,
-            wide && deltaText !== null
-              ? h('span', { key: 'delta-' + delta.id, className: 'dsh-account-balance__delta' }, deltaText)
-              : null,
-            wide && showBonus
-              ? h('span', { key: 'bonus', className: 'dsh-account-balance__bonus' }, '+' + currencyAmount(bonusWallet))
-              : null,
-            wide && ready && state.stale === true
-              ? h('span', { key: 'warn', className: 'dsh-account-balance__warn', 'aria-hidden': true }, '!')
-              : null,
-          ),
+          },
+          h('span', { key: 'dot', className: 'dsh-account-balance__dot', 'aria-hidden': true }),
+          h(BalanceIcon),
+          // A narrow rail cannot fit a figure; the icon carries the state and the hint carries the value.
+          wide
+            ? h(
+                'span',
+                { key: delta === null ? 'text' : 'text-' + delta.id, className: 'dsh-account-balance__text' },
+                text,
+              )
+            : null,
+          wide && deltaText !== null
+            ? h('span', { key: 'delta-' + delta.id, className: 'dsh-account-balance__delta' }, deltaText)
+            : null,
+          wide && showBonus
+            ? h('span', { key: 'bonus', className: 'dsh-account-balance__bonus' }, '+' + currencyAmount(bonusWallet))
+            : null,
+          wide && ready && state.stale === true
+            ? h('span', { key: 'warn', className: 'dsh-account-balance__warn', 'aria-hidden': true }, '!')
+            : null,
         );
       }
 

@@ -6,7 +6,7 @@
  * Project data is persisted by the Host in per-project folders, with browser
  * localStorage kept as a fallback cache.
  */
-import { Component, type ReactNode } from 'react';
+import { Component, useEffect, useState, type ReactNode } from 'react';
 import cssText from './styles/workbench.css';
 import { WorkbenchPanel } from './WorkbenchPanel';
 import { en, NS, zh } from './locales';
@@ -19,6 +19,7 @@ interface ClientContext {
   locale: {
     bind: (namespace: string) => (key: string) => string;
     register: (namespace: string, dictionaries: Record<string, Record<string, string>>) => () => void;
+    subscribe?: (listener: () => void) => () => void;
   };
   slots: {
     inject: (key: string, callback: () => unknown) => unknown;
@@ -32,6 +33,8 @@ export const inject = ['slots', 'locale'];
 interface RootProps {
   /** Translation seat injected by the DSH slot. */
   t?: (key: string) => string;
+  /** Optional locale change subscription for live language switching. */
+  subscribeLocale?: (listener: () => void) => () => void;
 }
 
 class WorkbenchErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -65,6 +68,11 @@ class WorkbenchErrorBoundary extends Component<{ children: ReactNode }, { failed
 
 /** Slot entry: gives the panel its own local workspace store and a render-error fallback. */
 function WorkbenchRoot(props: RootProps) {
+  const [, setLocaleRevision] = useState(0);
+  useEffect(() => {
+    if (typeof props.subscribeLocale !== 'function') return undefined;
+    return props.subscribeLocale(() => setLocaleRevision((value) => value + 1));
+  }, [props.subscribeLocale]);
   return (
     <WorkbenchErrorBoundary>
       <WorkspaceProvider>
@@ -102,6 +110,8 @@ function SidebarPanelIcon({ size = 18 }: { size?: number }) {
  */
 export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS);
+  const subscribeLocale = (listener: () => void) =>
+    typeof ctx.locale.subscribe === 'function' ? ctx.locale.subscribe(listener) : () => undefined;
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'hengtu-workbench: locale dictionaries');
 
   ctx.effect(() => {
@@ -119,6 +129,7 @@ export function apply(ctx: ClientContext): void {
         name: 'main',
         key: PANEL_ID,
         locale: NS,
+        inject: () => ({ subscribeLocale }),
       },
       WorkbenchRoot,
     ),

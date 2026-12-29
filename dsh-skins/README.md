@@ -34,7 +34,7 @@ plugin_manager install_bundle target=<本仓库路径>/dsh-skins
 
 ## 说明
 
-只使用浏览器本地存储（`localStorage` / IndexedDB），不上传图片、不联网保存任何数据。兼容 DSH `>=0.2.2-rc.5 <0.3.1-0`。
+只使用浏览器本地存储（`localStorage` / IndexedDB），不上传图片、不联网保存任何数据。兼容 DSH `>=0.2.2-rc.5 <0.4.1-0`。
 
 ## 许可
 

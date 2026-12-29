@@ -44,9 +44,10 @@ The split stacks vertically when the pane is narrower than about 620px.
 Both editing routes ask the composition's `connection` service for a rejection first (Host/Origin fence and browser authentication), then require:
 
 - a live Session of this Host (`sessions`);
-- an absolute path that resolves, through its real path, inside that Session's effective working directory (`workingDirectory`, falling back to the Session header's project);
+- an absolute path that resolves, through its real path, inside that Session's effective working directory (`workingDirectory`, falling back to the Session header's project, plus additional directory resources in DSH 0.4.0+ multi-folder workspaces via `workspaceRegistry`);
 - an existing regular Markdown file that is not itself a symbolic link;
 - a JSON body under 8 MiB and text under 2 MiB that is valid UTF-8.
+- compatible with DSH `>=0.2.2-rc.5 <0.4.1-0`.
 
 Nothing is created: a missing file is refused. The vendor route reads only files under `vendor/vditor`, whitelists js/css/json/map/svg/png/gif/jpg/jpeg/webp/woff/woff2/ttf, and refuses `..`, backslashes, and encoded traversal.
 

@@ -452,9 +452,14 @@ window.__ModuleLoader__.load({
     function QuotaMeter(props) {
       const store = props.store
       const t = props.t
+      const subscribeLocale = props.subscribeLocale
       const sessionId = props.sessionId
       const [snapshot, setSnapshot] = React.useState(store.snapshot())
+      const [, setLocaleRevision] = React.useState(0)
       React.useEffect(() => store.subscribe(setSnapshot), [])
+      React.useEffect(() => (typeof subscribeLocale === 'function'
+        ? subscribeLocale(() => setLocaleRevision((value) => value + 1))
+        : undefined), [subscribeLocale])
       React.useEffect(() => store.track(sessionId), [sessionId])
 
       const symbol = SYMBOLS[snapshot.currency] || snapshot.currency
@@ -494,7 +499,6 @@ window.__ModuleLoader__.load({
         '!',
       )
       const children = [
-        h('style', { key: 'style' }, CSS),
         h('span', { key: 'dot', className: 'qm-dot', 'aria-hidden': true }),
       ]
 
@@ -567,7 +571,18 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale', 'remote'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, DICT), 'quota-meter: dictionaries')
+        ctx.effect(() => {
+          if (typeof document === 'undefined' || !document.head) return undefined
+          const element = document.createElement('style')
+          element.setAttribute('data-dsh-quota-meter', '')
+          element.textContent = CSS
+          document.head.appendChild(element)
+          return () => element.remove()
+        }, 'quota-meter: stylesheet')
         const t = ctx.locale.bind(NS)
+        const subscribeLocale = (listener) => (
+          typeof ctx.locale?.subscribe === 'function' ? ctx.locale.subscribe(listener) : () => {}
+        )
         const store = createStore(ctx)
         ctx.effect(() => () => store.dispose(), 'quota-meter: store lifetime')
 
@@ -608,21 +623,31 @@ window.__ModuleLoader__.load({
           store.noteSpendSource(detail.sessionId, detail.phase === 'end' ? 'end' : 'start')
         }
         ctx.effect(() => {
+          let active = true
           let listening = false
           const attach = () => {
-            if (listening) return
+            if (!active || listening) return
             listening = true
             window.addEventListener(SPEND_EVENT, onSpendSource)
           }
           const detect = async () => {
-            const remote = ctx.get('remote')
-            const inventory = remote === undefined || remote === null ? undefined : remote.pluginInventory
+            let inventory
+            try {
+              inventory = typeof ctx.get === 'function' ? ctx.get('remote.pluginInventory') : undefined
+              if (inventory === undefined || inventory === null) {
+                const remote = typeof ctx.get === 'function' ? ctx.get('remote') : ctx.remote
+                inventory = remote === undefined || remote === null ? undefined : remote.pluginInventory
+              }
+            } catch (error) {
+              inventory = undefined
+            }
             if (inventory === undefined || inventory === null || typeof inventory.list !== 'function') {
               attach()
               return
             }
             try {
               const result = await inventory.list()
+              if (!active) return
               if (result === null || result === undefined || result.ok !== true) {
                 attach()
                 return
@@ -644,11 +669,12 @@ window.__ModuleLoader__.load({
               })
               if (installed) attach()
             } catch (error) {
-              attach()
+              if (active) attach()
             }
           }
           void detect()
           return () => {
+            active = false
             if (listening) window.removeEventListener(SPEND_EVENT, onSpendSource)
           }
         }, 'quota-meter: spend sources')
@@ -660,7 +686,7 @@ window.__ModuleLoader__.load({
               name: 'conversation.composer.dock',
               id: 'quota-meter',
               order: 2,
-              inject: () => ({ store, t }),
+              inject: () => ({ store, t, subscribeLocale }),
             },
             QuotaMeter,
           ),

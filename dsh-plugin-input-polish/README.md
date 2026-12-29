@@ -30,7 +30,7 @@ selected for a hard conversation.
 
 Settings → General → **Input polish model** (输入润色模型) offers:
 
-- **Model** — every model the installed providers actually advertise, grouped by
+- **Model** — **Follow DSH auxiliary model** (uses DSH 0.4.0+ shared auxiliary model routing via `auxiliaryModel`, falling back gracefully on older versions), or every model the installed providers actually advertise, grouped by
   provider.
 - **Reasoning effort** — the efforts that model declares, plus **Model default**.
 - **Edit prompt** — opens a multi-line editor for the system instructions the
@@ -83,6 +83,7 @@ The model call runs in the Host, in a Session-keyed job table, so:
   served on the authenticated owner connection channel only.
 - Turning the plugin off removes the button, the settings row, and the route,
   and aborts any running job.
+- Compatible with DSH `>=0.2.2-rc.5 <0.4.1-0`.
 
 ## Layout
 

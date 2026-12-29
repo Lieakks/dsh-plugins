@@ -44,9 +44,10 @@ Ctrl/Cmd+S（或「保存」）写回磁盘上的同一个文件；磁盘文件�
 两条编辑路由都先向组合的 `connection` 服务请求拒绝判定（Host/Origin 围栏与浏览器鉴权），然后要求：
 
 - 是本 Host 中正在运行的会话（`sessions`）；
-- 绝对路径经真实路径解析后位于该会话的有效工作目录内（`workingDirectory`，取不到时回退到会话头部的项目目录）；
+- 绝对路径经真实路径解析后位于该会话的有效工作目录内（`workingDirectory`，取不到时回退到会话头部的项目目录；DSH 0.4.0+ 下同时支持 `workspaceRegistry` 多目录工作区的附加目录）；
 - 是已存在的普通 Markdown 文件，且本身不是符号链接；
 - JSON 请求体不超过 8 MiB，文本不超过 2 MiB 且为合法 UTF-8。
+- 兼容 DSH `>=0.2.2-rc.5 <0.4.1-0`。
 
 不会新建任何文件：不存在的文件会被拒绝。静态路由只读取 `vendor/vditor` 下的文件，扩展名白名单（js/css/json/map/svg/png/gif/jpg/jpeg/webp/woff/woff2/ttf），拒绝 `..`、反斜杠和编码后的路径穿越。
 

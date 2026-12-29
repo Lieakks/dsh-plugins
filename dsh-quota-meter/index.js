@@ -59,6 +59,12 @@ const PROFILE_RETRY_MS = 5 * 60_000
 /** Most session ids accepted in one Client request. */
 const MAX_SESSION_IDS = 200
 
+/** Upper bound for one JSON request body. */
+const MAX_BODY_BYTES = 2 * 1024 * 1024
+
+/** Coalesce high-frequency metadata-only ledger writes. */
+const METADATA_SAVE_MS = 1_000
+
 function dict() {
   return Object.create(null)
 }
@@ -243,13 +249,20 @@ export async function apply(ctx, config = {}) {
   let saveChain = Promise.resolve()
   let saveWarnAt = 0
   let ledgerLock = Promise.resolve()
+  let persistTimer = null
+  let persistDirty = false
 
   /** Persist a snapshot of the ledger in call order. */
-  function persist() {
-    if (disposed) return Promise.resolve()
+  function persist(force = false) {
+    if (disposed && !force) return Promise.resolve()
+    persistDirty = false
+    if (persistTimer !== null) {
+      clearTimeout(persistTimer)
+      persistTimer = null
+    }
     const text = JSON.stringify(ledger)
     const run = saveChain.then(async () => {
-      if (disposed) return
+      if (disposed && !force) return
       await writeLedgerFile(settings.ledgerPath, text)
     })
     saveChain = run.catch((error) => {
@@ -260,6 +273,27 @@ export async function apply(ctx, config = {}) {
       }
     })
     return saveChain
+  }
+
+  /** Coalesce metadata-only writes so frequent session toggles do not thrash disk. */
+  function schedulePersist() {
+    if (disposed) return
+    persistDirty = true
+    if (persistTimer !== null) return
+    persistTimer = setTimeout(() => {
+      persistTimer = null
+      if (!disposed && persistDirty) void persist()
+    }, METADATA_SAVE_MS)
+  }
+
+  /** Flush any pending coalesced write immediately (e.g. during Host shutdown). */
+  function flushPersist() {
+    if (persistTimer !== null) {
+      clearTimeout(persistTimer)
+      persistTimer = null
+    }
+    if (!persistDirty) return Promise.resolve()
+    return persist(true)
   }
 
   /** Serialize account-identity work with balance reads. */
@@ -612,7 +646,7 @@ export async function apply(ctx, config = {}) {
       clearTimeout(settleTimer)
       settleTimer = null
     }
-    void persist()
+    schedulePersist()
     if (next) {
       void loadBalance()
       return
@@ -646,7 +680,7 @@ export async function apply(ctx, config = {}) {
       void loadBalance()
     }
     updateRunning(now)
-    void persist()
+    schedulePersist()
   }
 
   /** Ensure one requested Session has a counter, and mark it recently active. */
@@ -697,9 +731,22 @@ export async function apply(ctx, config = {}) {
   }
 
   async function handleRequest(request) {
+    const declaredLength = Number(request.headers?.get?.('content-length'))
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+      return json(413, { ok: false, code: 'payload-too-large', message: 'the request body is too large' })
+    }
+    let raw
+    try {
+      raw = await request.text()
+    } catch {
+      return json(400, { ok: false, code: 'bad-request', message: 'the request body is unreadable' })
+    }
+    if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) {
+      return json(413, { ok: false, code: 'payload-too-large', message: 'the request body is too large' })
+    }
     let body
     try {
-      body = await request.json()
+      body = JSON.parse(raw)
     } catch {
       return json(400, { ok: false, code: 'bad-request', message: 'the request body is not JSON' })
     }
@@ -715,7 +762,7 @@ export async function apply(ctx, config = {}) {
 
     switch (body.action) {
       case 'snapshot': {
-        if (prepareSessions(ids, now)) void persist()
+        if (prepareSessions(ids, now)) schedulePersist()
         if (wasInactive || lastAttemptAt === 0 || now - lastAttemptAt > IDLE_POLL_MS || snapshot.state === 'reading') {
           void loadBalance()
         }
@@ -723,7 +770,7 @@ export async function apply(ctx, config = {}) {
       }
       case 'refresh': {
         await loadBalance()
-        if (prepareSessions(ids, Date.now())) void persist()
+        if (prepareSessions(ids, Date.now())) schedulePersist()
         return json(200, snapshotBody(ids))
       }
       case 'import': {
@@ -740,7 +787,7 @@ export async function apply(ctx, config = {}) {
           })
           await persist()
         }
-        if (prepareSessions(ids, now)) void persist()
+        if (prepareSessions(ids, now)) await persist()
         if (lastAttemptAt === 0 || snapshot.state === 'reading') void loadBalance()
         return json(200, snapshotBody(ids))
       }
@@ -771,7 +818,13 @@ export async function apply(ctx, config = {}) {
     noteStatus(sessionId, running === true)
   })
   ctx.on('api-session/removed', (sessionId) => {
+    const id = idOf(sessionId)
     noteStatus(sessionId, false)
+    if (id !== null) {
+      statuses.delete(id)
+      parents.delete(id)
+      updateRunning(Date.now())
+    }
   })
   ctx.on('api-session/added', (summary) => {
     if (summary === null || typeof summary !== 'object') return
@@ -810,6 +863,7 @@ export async function apply(ctx, config = {}) {
       }
     }, POLL_MS)
     return () => {
+      void flushPersist()
       disposed = true
       clearInterval(timer)
       if (settleTimer !== null) {

@@ -1036,9 +1036,10 @@ window.__ModuleLoader__.load({
 
       const isVisibleElement = (node) => node instanceof HTMLElement || (node !== null && typeof node === 'object' && node.nodeType === 1);
 
-      const isEffectivelyHidden = (element, style, rect) => {
+      const isEffectivelyHidden = (element, style, rect, ignoreAriaHidden = false) => {
         if (!element.isConnected) return true;
-        if (element.hasAttribute('hidden') || element.getAttribute('aria-hidden') === 'true') return true;
+        if (element.hasAttribute('hidden')) return true;
+        if (!ignoreAriaHidden && element.getAttribute('aria-hidden') === 'true') return true;
         if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return true;
         return rect.width < 2 || rect.height < 2;
       };
@@ -1067,12 +1068,13 @@ window.__ModuleLoader__.load({
           if (!isVisibleElement(child)) continue;
           const childStyle = getComputedStyle(child);
           const childRect = child.getBoundingClientRect();
-          if (isEffectivelyHidden(child, childStyle, childRect)) continue;
+          if (isEffectivelyHidden(child, childStyle, childRect, true)) continue;
           if (visibleChild !== null) return null;
           visibleChild = child;
           visibleRect = childRect;
         }
         if (visibleChild === null || visibleRect === null) return null;
+        if (visibleChild.getAttribute('aria-hidden') === 'true') return null;
         const smallerAxis =
           visibleRect.width < containerRect.width * 0.92 || visibleRect.height < containerRect.height * 0.92;
         if (!smallerAxis) return null;
@@ -1162,6 +1164,8 @@ window.__ModuleLoader__.load({
         }
 
         // Step 1: Prune stale marks (disconnected, hidden in place, collapsed, or wrong mode).
+        // Decorative backdrop scrims frequently carry `aria-hidden="true"`, so only
+        // surfaces are pruned for `aria-hidden`.
         for (const element of [...markedBackdrops]) {
           if (!element.isConnected) {
             element.removeAttribute(BACKDROP_ATTR);
@@ -1171,7 +1175,7 @@ window.__ModuleLoader__.load({
           const style = getComputedStyle(element);
           const rect = element.getBoundingClientRect();
           if (
-            isEffectivelyHidden(element, style, rect) ||
+            isEffectivelyHidden(element, style, rect, true) ||
             style.pointerEvents === 'none' ||
             !isPositioned(style) ||
             !coversViewport(rect, 0.8)
@@ -1216,32 +1220,37 @@ window.__ModuleLoader__.load({
 
           nextSurfaces.set(dialog, 'solid');
 
-          // Check enclosing backdrop ancestor (up to 6 levels, stopping at app frame/root/body).
-          let ancestor = dialog.parentElement;
-          for (let depth = 0; depth < 6 && !isStopBoundary(ancestor); depth += 1) {
-            if (!matchesSafe(ancestor, DIALOG_SELECTOR) && !nextSurfaces.has(ancestor)) {
-              const ancStyle = getComputedStyle(ancestor);
-              if (isPositioned(ancStyle) && ancStyle.pointerEvents !== 'none') {
-                const ancRect = ancestor.getBoundingClientRect();
-                if (!isEffectivelyHidden(ancestor, ancStyle, ancRect) && coversViewport(ancRect, 0.85)) {
-                  nextBackdrops.add(ancestor);
-                  break;
-                }
-              }
-            }
-            ancestor = ancestor.parentElement;
-          }
-
-          // Check preceding sibling scrim (direct sibling or parent's preceding sibling).
+          // Prefer a dedicated preceding sibling scrim (often marked `aria-hidden="true"`),
+          // so we frost the scrim itself instead of creating a blur containing block on the wrapper.
+          let foundSiblingScrim = false;
           const siblings = [dialog.previousElementSibling, dialog.parentElement ? dialog.parentElement.previousElementSibling : null];
           for (const sib of siblings) {
             if (!isVisibleElement(sib) || matchesSafe(sib, DIALOG_SELECTOR) || nextSurfaces.has(sib)) continue;
             const sibStyle = getComputedStyle(sib);
             if (!isPositioned(sibStyle) || sibStyle.pointerEvents === 'none') continue;
             const sibRect = sib.getBoundingClientRect();
-            if (isEffectivelyHidden(sib, sibStyle, sibRect) || !coversViewport(sibRect, 0.85)) continue;
+            if (isEffectivelyHidden(sib, sibStyle, sibRect, true) || !coversViewport(sibRect, 0.85)) continue;
             if (colorAlpha(sibStyle.backgroundColor) > 0.02 || !hasDirectText(sib)) {
               nextBackdrops.add(sib);
+              foundSiblingScrim = true;
+            }
+          }
+
+          // Otherwise fall back to the enclosing backdrop ancestor (up to 6 levels).
+          if (!foundSiblingScrim) {
+            let ancestor = dialog.parentElement;
+            for (let depth = 0; depth < 6 && !isStopBoundary(ancestor); depth += 1) {
+              if (!matchesSafe(ancestor, DIALOG_SELECTOR) && !nextSurfaces.has(ancestor)) {
+                const ancStyle = getComputedStyle(ancestor);
+                if (isPositioned(ancStyle) && ancStyle.pointerEvents !== 'none') {
+                  const ancRect = ancestor.getBoundingClientRect();
+                  if (!isEffectivelyHidden(ancestor, ancStyle, ancRect) && coversViewport(ancRect, 0.85)) {
+                    nextBackdrops.add(ancestor);
+                    break;
+                  }
+                }
+              }
+              ancestor = ancestor.parentElement;
             }
           }
         }
@@ -1446,7 +1455,7 @@ window.__ModuleLoader__.load({
             background-color: ${solid.menuFill} !important;
             backdrop-filter: blur(18px) saturate(1.08);
           }
-          [class*='_pageBar'] {
+          [class*='_pageBar'], [class*='_searchBar'], [class*='_stickyHeader'], [class*='_filterBar'] {
             background-color: ${solid.sticky} !important;
             backdrop-filter: blur(16px) saturate(1.06);
           }

@@ -587,6 +587,28 @@ window.__ModuleLoader__.load({
      * even when that registration is unavailable.
      */
     let activeLocale = 'zh'
+    const localeListeners = new Set()
+
+    function notifyLocaleListeners() {
+      for (const listener of [...localeListeners]) listener(activeLocale)
+    }
+
+    function readLocaleActive(localeService) {
+      if (localeService === undefined || localeService === null) return undefined
+      try {
+        if (typeof localeService.getSnapshot === 'function') {
+          const active = localeService.getSnapshot()?.active
+          if (typeof active === 'string' && active !== '') return active
+        }
+        if (typeof localeService.getLocale === 'function') {
+          const active = localeService.getLocale()?.active
+          if (typeof active === 'string' && active !== '') return active
+        }
+      } catch (_error) {
+        // Ignore unavailable locale reads.
+      }
+      return undefined
+    }
 
     function directTranslate(key) {
       const chinese = String(activeLocale).toLowerCase().startsWith('zh')
@@ -614,7 +636,10 @@ window.__ModuleLoader__.load({
       const controller = new AbortController()
       const timer = setTimeout(() => { controller.abort() }, timeoutMs)
       try {
-        return await fetch(route, {
+        const url = typeof document !== 'undefined' && document.baseURI
+          ? new URL(route, document.baseURI)
+          : route
+        return await fetch(url, {
           method: 'POST',
           headers: { 'content-type': 'application/json', accept: 'application/json' },
           body: JSON.stringify(body),
@@ -631,8 +656,19 @@ window.__ModuleLoader__.load({
       return { response, payload }
     }
 
-    /** Unsaved text kept for the page lifetime, keyed by Session and file path. */
+    /** Unsaved text kept for the page lifetime, LRU-bounded by Session and file path. */
+    const MAX_DRAFTS = 40
     const drafts = new Map()
+
+    function setDraft(key, text) {
+      if (drafts.has(key)) drafts.delete(key)
+      drafts.set(key, text)
+      while (drafts.size > MAX_DRAFTS) {
+        const oldest = drafts.keys().next().value
+        if (oldest === undefined) break
+        drafts.delete(oldest)
+      }
+    }
 
     /** View modes this preview supports. */
     const VIEW_MODES = ['ir', 'split', 'source', 'preview']
@@ -682,27 +718,52 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** Whether the app is currently dark, read from the theme token's luminance. */
+    /** Parse a CSS colour string into `{ r, g, b, a }`, or null when unreadable. */
+    function parseCssColor(raw) {
+      const text = String(raw ?? '').trim().toLowerCase()
+      if (text === '' || text === 'transparent') return { r: 0, g: 0, b: 0, a: 0 }
+      const hex = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(text)
+      if (hex !== null) {
+        const value = hex[1].length <= 4
+          ? hex[1].split('').map((digit) => digit + digit).join('')
+          : hex[1]
+        return {
+          r: parseInt(value.slice(0, 2), 16),
+          g: parseInt(value.slice(2, 4), 16),
+          b: parseInt(value.slice(4, 6), 16),
+          a: value.length === 8 ? parseInt(value.slice(6, 8), 16) / 255 : 1,
+        }
+      }
+      const rgb = /rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%)?)?\s*\)/i.exec(text)
+      if (rgb === null) return null
+      let alpha = 1
+      if (rgb[4] !== undefined) {
+        const parsed = Number(rgb[4])
+        if (Number.isFinite(parsed)) alpha = rgb[5] === '%' ? parsed / 100 : parsed
+      }
+      return { r: Number(rgb[1]), g: Number(rgb[2]), b: Number(rgb[3]), a: alpha }
+    }
+
+    /**
+     * Whether the app is currently dark. Prefers `--dsw-alias-bg-base` when opaque,
+     * and falls back to `--dsw-alias-label-primary` (bright text => dark surface)
+     * and `dataset.theme` when a wallpaper skin sets the base canvas transparent.
+     */
     function isDarkTheme() {
       try {
-        const raw = getComputedStyle(document.documentElement).getPropertyValue('--dsw-alias-bg-base').trim()
-        let red
-        let green
-        let blue
-        const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(raw)
-        if (hex !== null) {
-          const value = hex[1].length === 3 ? hex[1].split('').map((digit) => digit + digit).join('') : hex[1]
-          red = parseInt(value.slice(0, 2), 16)
-          green = parseInt(value.slice(2, 4), 16)
-          blue = parseInt(value.slice(4, 6), 16)
-        } else {
-          const rgb = /rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(raw)
-          if (rgb === null) return false
-          red = Number(rgb[1])
-          green = Number(rgb[2])
-          blue = Number(rgb[3])
+        const styles = getComputedStyle(document.documentElement)
+        const bg = parseCssColor(styles.getPropertyValue('--dsw-alias-bg-base'))
+        if (bg !== null && bg.a >= 0.1) {
+          return 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b < 128
         }
-        return 0.2126 * red + 0.7152 * green + 0.0722 * blue < 128
+        const label = parseCssColor(styles.getPropertyValue('--dsw-alias-label-primary'))
+        if (label !== null && label.a >= 0.1) {
+          return 0.2126 * label.r + 0.7152 * label.g + 0.0722 * label.b > 140
+        }
+        const attr = String(document.documentElement.getAttribute('data-theme') ?? '').toLowerCase()
+        if (attr.includes('dark')) return true
+        if (attr.includes('light')) return false
+        return false
       } catch (_error) {
         return false
       }
@@ -866,7 +927,7 @@ window.__ModuleLoader__.load({
             mode: 'ir',
             value: initial.body,
             cdn: vendorCdnBase(),
-            lang: 'zh_CN',
+            lang: String(activeLocale).toLowerCase().startsWith('zh') ? 'zh_CN' : 'en_US',
             cache: { enable: false },
             toolbar: [],
             counter: { enable: false },
@@ -1010,8 +1071,19 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = React.useState(null)
       const [external, setExternal] = React.useState(false)
       const [stacked, setStacked] = React.useState(false)
+      const [, setLocaleRevision] = React.useState(0)
       const stateRef = React.useRef(doc)
       React.useLayoutEffect(() => { stateRef.current = doc }, [doc])
+      const aliveRef = React.useRef(true)
+      React.useEffect(() => {
+        aliveRef.current = true
+        return () => { aliveRef.current = false }
+      }, [])
+      React.useEffect(() => {
+        const listener = () => { setLocaleRevision((value) => value + 1) }
+        localeListeners.add(listener)
+        return () => { localeListeners.delete(listener) }
+      }, [])
       const lastWrittenRef = React.useRef(null)
       const savingRef = React.useRef(false)
       const rootRef = React.useRef(null)
@@ -1105,6 +1177,7 @@ window.__ModuleLoader__.load({
         if (typeof absolutePath !== 'string' || absolutePath === '') return
         try {
           const { response, payload } = await readFileText(sessionId, absolutePath)
+          if (!aliveRef.current) return
           if (!response.ok || payload === null || typeof payload.text !== 'string') {
             setNotice({ tone: 'error', text: failureText(payload, t, 'error.load') })
             return
@@ -1120,6 +1193,7 @@ window.__ModuleLoader__.load({
           setOverwrite(false)
           setNotice({ tone: 'info', text: t('status.reloaded') })
         } catch (error) {
+          if (!aliveRef.current) return
           setNotice({ tone: 'error', text: t('error.load') + ': ' + failureMessage(error, t) })
         }
       }, [absolutePath, sessionId, t])
@@ -1144,6 +1218,7 @@ window.__ModuleLoader__.load({
             force: overwrite,
           }, SAVE_TIMEOUT_MS)
           const payload = await response.json().catch(() => null)
+          if (!aliveRef.current) return
           const latest = stateRef.current
           if (response.status === 401 || response.status === 403) {
             setNotice({ tone: 'error', text: t('error.unauthorized') })
@@ -1174,10 +1249,11 @@ window.__ModuleLoader__.load({
           })
           setNotice(stillDirty ? null : { tone: 'info', text: t('toolbar.saved') })
         } catch (error) {
+          if (!aliveRef.current) return
           setNotice({ tone: 'error', text: t('error.save') + ': ' + failureMessage(error, t) })
         } finally {
           savingRef.current = false
-          setSaving(false)
+          if (aliveRef.current) setSaving(false)
         }
       }, [absolutePath, overwrite, sessionId, t])
 
@@ -1195,7 +1271,7 @@ window.__ModuleLoader__.load({
           ? { ...current, text }
           : { phase: 'ready', text, baseline: '', mtimeMs: 0, failure: null }))
         if (previous.phase === 'ready' && text === previous.baseline) drafts.delete(draftKeyOf(sessionId, absolutePath))
-        else drafts.set(draftKeyOf(sessionId, absolutePath), text)
+        else setDraft(draftKeyOf(sessionId, absolutePath), text)
         setNotice(null)
       }, [absolutePath, sessionId])
 
@@ -1270,7 +1346,6 @@ window.__ModuleLoader__.load({
       const metadataFailed = file !== undefined && file.failure !== undefined
       if (doc.phase === 'failure') {
         return h('div', { className: 'dsh-md-root', ref: rootRef, onKeyDown },
-          h('style', { key: 'dsh-md-css' }, CSS),
           h('div', { className: 'dsh-md-placeholder', role: 'alert' },
             h('span', null, doc.failure),
             h('button', { type: 'button', className: 'dsh-md-save', onClick: retry }, t('dialog.retry')),
@@ -1279,7 +1354,6 @@ window.__ModuleLoader__.load({
       }
       if (doc.phase === 'loading') {
         return h('div', { className: 'dsh-md-root', ref: rootRef, onKeyDown },
-          h('style', { key: 'dsh-md-css' }, CSS),
           h('div', { className: 'dsh-md-placeholder', role: 'status' },
             h('span', null, metadataFailed ? t('error.load') : t('status.loading')),
             metadataFailed ? h('button', { type: 'button', className: 'dsh-md-save', onClick: retry }, t('dialog.retry')) : null,
@@ -1335,7 +1409,6 @@ window.__ModuleLoader__.load({
       )
 
       return h('div', { className: 'dsh-md-root', ref: rootRef, onKeyDown },
-        h('style', { key: 'dsh-md-css' }, CSS),
         toolbar,
         ...statusRows,
         irPane === null ? panes : irPane,
@@ -1345,6 +1418,14 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'documentPreviews'],
       apply(ctx) {
+        ctx.effect(() => {
+          if (typeof document === 'undefined' || !document.head) return undefined
+          const element = document.createElement('style')
+          element.setAttribute('data-dsh-markdown-editor', '')
+          element.textContent = CSS
+          document.head.appendChild(element)
+          return () => element.remove()
+        }, 'markdown-inline-editor: stylesheet')
         ctx.effect(() => {
           const disposers = []
           try {
@@ -1363,13 +1444,14 @@ window.__ModuleLoader__.load({
             console.error('[markdown-inline-editor] locale registration failed', error)
           }
           try {
-            if (ctx.locale !== undefined && ctx.locale !== null && typeof ctx.locale.getLocale === 'function') {
-              activeLocale = ctx.locale.getLocale().active
+            const initialLocale = readLocaleActive(ctx.locale)
+            if (initialLocale !== undefined) activeLocale = initialLocale
+            if (ctx.locale !== undefined && ctx.locale !== null && typeof ctx.locale.subscribe === 'function') {
               const unsubscribe = ctx.locale.subscribe(() => {
-                try {
-                  activeLocale = ctx.locale.getLocale().active
-                } catch (error) {
-                  console.error('[markdown-inline-editor] locale read failed', error)
+                const next = readLocaleActive(ctx.locale)
+                if (next !== undefined && next !== activeLocale) {
+                  activeLocale = next
+                  notifyLocaleListeners()
                 }
               })
               disposers.push(unsubscribe)

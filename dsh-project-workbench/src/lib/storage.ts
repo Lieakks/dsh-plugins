@@ -6,6 +6,17 @@ export const WORKSPACE_STATE_ROUTE = 'project-workbench/state';
 export const WORKSPACE_SAVE_ROUTE = 'project-workbench/save';
 export const DOCUMENT_ROUTE = 'project-workbench/document';
 
+function resolveRoute(route: string): string {
+  if (typeof document !== 'undefined' && document.baseURI) {
+    try {
+      return new URL(route, document.baseURI).href;
+    } catch {
+      return route;
+    }
+  }
+  return route;
+}
+
 const REQUEST_TIMEOUT_MS = 20000;
 const DOCUMENT_TIMEOUT_MS = 60000;
 const STORED_DOCUMENT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -120,7 +131,7 @@ async function requestJson(
   const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   try {
-    response = await fetch(route, {
+    response = await fetch(resolveRoute(route), {
       ...init,
       signal: controller.signal,
       cache: 'no-store',
@@ -218,7 +229,7 @@ export function documentFileUrl(
 ): string {
   const params = new URLSearchParams({ projectId, storedName });
   if (options.inline) params.set('inline', '1');
-  return `${DOCUMENT_ROUTE}?${params.toString()}`;
+  return resolveRoute(`${DOCUMENT_ROUTE}?${params.toString()}`);
 }
 
 /** Upload one original document file into the active project's documents/ folder. */
@@ -237,7 +248,7 @@ export async function uploadDocumentFile(
   try {
     let response: Response;
     try {
-      response = await fetch(`${DOCUMENT_ROUTE}?${params.toString()}`, {
+      response = await fetch(resolveRoute(`${DOCUMENT_ROUTE}?${params.toString()}`), {
         method: 'POST',
         headers: { accept: 'application/json', 'content-type': 'application/octet-stream' },
         body: file,
@@ -267,7 +278,7 @@ export async function fetchDocumentFile(projectId: string, storedName: string): 
   try {
     let response: Response;
     try {
-      response = await fetch(`${DOCUMENT_ROUTE}?${params.toString()}`, {
+      response = await fetch(resolveRoute(`${DOCUMENT_ROUTE}?${params.toString()}`), {
         method: 'GET',
         headers: { accept: '*/*' },
         cache: 'no-store',

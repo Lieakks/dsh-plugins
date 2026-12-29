@@ -31,6 +31,9 @@ window.__ModuleLoader__.load({
     /** How long one failure or confirmation stays visible. */
     const NOTICE_MS = 8000
 
+    /** Special select value representing DSH 0.4.0+ shared auxiliary model routing. */
+    const AUXILIARY_VALUE = '__auxiliary__'
+
     /** Dictionaries for the two shipped languages; others fall back to English. */
     const DICTS = {
       en: {
@@ -71,6 +74,11 @@ window.__ModuleLoader__.load({
         settingsPromptTooLong: 'The prompt is longer than {{max}} characters',
         settingsUnregistered: '{{model}} (not advertised)',
         settingsNoModels: 'No provider advertises a model.',
+        settingsAuxiliary: 'Follow DSH auxiliary model',
+        settingsAuxiliaryAuto: 'Automatic',
+        settingsAuxiliaryActive: 'Uses the shared auxiliary model configured in DSH 0.4.0+.',
+        settingsAuxiliaryFallback: 'DSH auxiliary model service is unavailable; falls back to the selected default model.',
+        settingsEffortAuxiliary: 'Follow auxiliary',
       },
       zh: {
         label: '润色',
@@ -110,6 +118,11 @@ window.__ModuleLoader__.load({
         settingsPromptTooLong: '提示词超过 {{max}} 字符',
         settingsUnregistered: '{{model}}（未注册）',
         settingsNoModels: '没有 provider 声明可用模型。',
+        settingsAuxiliary: '跟随 DSH 辅助模型',
+        settingsAuxiliaryAuto: '自动',
+        settingsAuxiliaryActive: '使用 DSH 0.4.0+ 全局配置的共享辅助模型。',
+        settingsAuxiliaryFallback: '当前 DSH 未提供辅助模型服务，将自动回退到默认润色模型。',
+        settingsEffortAuxiliary: '跟随辅助模型',
       },
     }
 
@@ -142,38 +155,41 @@ window.__ModuleLoader__.load({
       '@keyframes dsh-input-polish-spin{to{transform:rotate(360deg)}}',
       '.dsh-ip-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;',
       'clip:rect(0 0 0 0);white-space:nowrap;border:0}',
-      '.dsh-ip-row{display:flex;flex-direction:column;gap:10px;',
-      'padding:12px 0;border-top:1px solid var(--dsw-alias-border-l1)}',
-      '.dsh-ip-main{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}',
+      '.dsh-ip-row{display:flex;flex-direction:column;gap:10px;width:100%;min-width:0;box-sizing:border-box;',
+      'padding:16px 0;border-top:1px solid var(--dsw-alias-border-l1)}',
+      '.dsh-ip-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;min-width:0}',
       '.dsh-ip-editor{display:flex;flex-direction:column;gap:6px}',
       '.dsh-ip-editor-head{display:flex;align-items:center;justify-content:space-between;gap:8px;',
       'font-size:12px;color:var(--dsw-alias-label-secondary)}',
-      '.dsh-ip-editor-foot{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}',
+      '.dsh-ip-editor-foot{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}',
       '.dsh-ip-textarea{width:100%;min-height:132px;resize:vertical;box-sizing:border-box;padding:8px;',
       'border-radius:6px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);',
       'color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px}',
       '.dsh-ip-textarea:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-      '.dsh-ip-link{border:0;background:transparent;padding:0;color:var(--dsw-alias-brand-primary);',
+      '.dsh-ip-link{flex:0 0 auto;white-space:nowrap;border:0;background:transparent;padding:0;color:var(--dsw-alias-brand-primary);',
       'font:inherit;font-size:12px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}',
       '.dsh-ip-link[data-tone="danger"]{color:var(--dsw-alias-state-error-primary)}',
       '.dsh-ip-link:disabled{opacity:.5;cursor:default;text-decoration:none}',
       '.dsh-ip-link:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
-      '.dsh-ip-copy{display:flex;flex-direction:column;gap:2px;min-width:0}',
-      '.dsh-ip-name{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}',
-      '.dsh-ip-help{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);max-width:46ch}',
-      '.dsh-ip-controls{display:flex;align-items:center;gap:8px;flex:0 0 auto;flex-wrap:wrap;justify-content:flex-end}',
-      '.dsh-ip-select{height:28px;max-width:210px;padding:0 6px;border-radius:6px;',
+      '.dsh-ip-copy{display:flex;flex-direction:column;gap:4px;min-width:0;width:100%}',
+      '.dsh-ip-name{font-size:14px;font-weight:400;line-height:22px;color:var(--dsw-alias-label-primary)}',
+      '.dsh-ip-help{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}',
+      '.dsh-ip-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%;min-width:0}',
+      '.dsh-ip-select{height:30px;min-width:0;max-width:100%;padding:0 8px;border-radius:6px;box-sizing:border-box;',
       'border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);',
       'color:var(--dsw-alias-label-primary);font:inherit;font-size:12px}',
+      '.dsh-ip-select-model{flex:1 1 200px;max-width:320px}',
+      '.dsh-ip-select-effort{flex:0 1 auto;min-width:112px;max-width:168px}',
       '.dsh-ip-select:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-      '.dsh-ip-save{height:28px;padding:0 12px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);',
+      '.dsh-ip-save{height:30px;flex:0 0 auto;white-space:nowrap;padding:0 12px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);',
       'background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;',
       'font-weight:500;cursor:pointer}',
       '.dsh-ip-save:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2)}',
       '.dsh-ip-save:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
       '.dsh-ip-save:disabled{opacity:.5;cursor:default}',
-      '.dsh-ip-status{font-size:12px;color:var(--dsw-alias-label-secondary);width:100%;text-align:right}',
+      '.dsh-ip-status{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);width:100%;text-align:left;overflow-wrap:anywhere}',
       '.dsh-ip-status[data-tone="error"]{color:var(--dsw-alias-state-error-primary)}',
+      '@media (prefers-reduced-motion: reduce){.dsh-ip-btn,.dsh-ip-spinner{animation:none!important;transition:none!important}}',
     ].join('')
 
     /**
@@ -274,6 +290,7 @@ window.__ModuleLoader__.load({
     /** Indeterminate progress ring shown while one rewrite is in flight. */
     function SpinnerIcon() {
       return h('span', {
+        className: 'dsh-ip-spinner',
         'aria-hidden': true,
         style: {
           display: 'block', flex: '0 0 auto', width: 11, height: 11,
@@ -283,6 +300,19 @@ window.__ModuleLoader__.load({
           animation: 'dsh-input-polish-spin 700ms linear infinite',
         },
       })
+    }
+
+    const localeListeners = new Set()
+    function notifyLocale() {
+      for (const listener of [...localeListeners]) listener()
+    }
+    function useLocaleRevision() {
+      const [, setRev] = React.useState(0)
+      React.useEffect(() => {
+        const listener = () => { setRev(v => v + 1) }
+        localeListeners.add(listener)
+        return () => { localeListeners.delete(listener) }
+      }, [])
     }
 
     /**
@@ -295,6 +325,7 @@ window.__ModuleLoader__.load({
      */
     function PolishButton(props) {
       const { inputActions, useInput, sessionId, t } = props
+      useLocaleRevision()
       const input = useInput(state => state)
       const draft = typeof input?.draft === 'string' ? input.draft : ''
       const phase = typeof input?.phase === 'string' ? input.phase : 'plain'
@@ -425,7 +456,6 @@ window.__ModuleLoader__.load({
       }
 
       return h('span', { style: { display: 'inline-flex', alignItems: 'center' } },
-      h('style', { key: 'styles' }, STYLES),
       h('button', {
         key: 'button',
         type: 'button',
@@ -467,9 +497,12 @@ window.__ModuleLoader__.load({
      */
     function SettingsRow(props) {
       const { t } = props
+      useLocaleRevision()
       const [providers, setProviders] = React.useState([])
       const [saved, setSaved] = React.useState(undefined)
       const [efforts, setEfforts] = React.useState([])
+      const [mode, setMode] = React.useState('custom')
+      const [auxiliaryInfo, setAuxiliaryInfo] = React.useState({ available: false, automatic: false, summary: '' })
       const [provider, setProvider] = React.useState('')
       const [model, setModel] = React.useState('')
       const [effort, setEffort] = React.useState('')
@@ -480,6 +513,7 @@ window.__ModuleLoader__.load({
       const [promptDraft, setPromptDraft] = React.useState('')
       const [editorOpen, setEditorOpen] = React.useState(false)
       const [confirmReset, setConfirmReset] = React.useState(false)
+      const effortSeqRef = React.useRef(0)
       const alive = React.useRef(true)
       React.useEffect(() => {
         alive.current = true
@@ -487,20 +521,21 @@ window.__ModuleLoader__.load({
       }, [])
 
       /**
-       * Load the effort options of one model.
+       * Load the effort options of one model, ignoring stale out-of-order responses.
        * @param nextProvider - provider route.
        * @param nextModel - model id.
        * @param current - effort to keep when the model still supports it.
        */
       const loadEfforts = (nextProvider, nextModel, current) => {
+        const seq = ++effortSeqRef.current
         void call('modelInfo', { provider: nextProvider, model: nextModel }).then((answer) => {
-          if (!alive.current) return
+          if (!alive.current || seq !== effortSeqRef.current) return
           const list = Array.isArray(answer?.efforts) ? answer.efforts : []
           setEfforts(list)
           const keep = current !== '' && list.some(item => item.id === current) ? current : ''
           setEffort(keep)
         }).catch(() => {
-          if (alive.current) setEfforts([])
+          if (alive.current && seq === effortSeqRef.current) setEfforts([])
         })
       }
 
@@ -511,6 +546,13 @@ window.__ModuleLoader__.load({
             const [catalog, settings] = await Promise.all([call('models'), call('getSettings')])
             if (cancelled || !alive.current) return
             setProviders(Array.isArray(catalog?.providers) ? catalog.providers : [])
+            if (settings?.auxiliary && typeof settings.auxiliary === 'object') {
+              setAuxiliaryInfo({
+                available: settings.auxiliary.available === true,
+                automatic: settings.auxiliary.automatic === true,
+                summary: typeof settings.auxiliary.summary === 'string' ? settings.auxiliary.summary : '',
+              })
+            }
             if (typeof settings?.maxPromptChars === 'number' && settings.maxPromptChars > 0) {
               setMaxPrompt(settings.maxPromptChars)
             }
@@ -518,12 +560,16 @@ window.__ModuleLoader__.load({
             setDefaultPrompt(fallbackPrompt)
             const current = settings?.settings
             if (current && typeof current.provider === 'string') {
+              const nextMode = current.mode === 'auxiliary' ? 'auxiliary' : 'custom'
               setSaved(current)
+              setMode(nextMode)
               setProvider(current.provider)
               setModel(current.model)
               setEffort(current.reasoningEffort ?? '')
               setPromptDraft(typeof current.prompt === 'string' && current.prompt !== '' ? current.prompt : fallbackPrompt)
-              loadEfforts(current.provider, current.model, current.reasoningEffort ?? '')
+              if (nextMode !== 'auxiliary') {
+                loadEfforts(current.provider, current.model, current.reasoningEffort ?? '')
+              }
             }
             setPhase('ready')
           } catch {
@@ -537,12 +583,18 @@ window.__ModuleLoader__.load({
       }, [])
 
       const onPickModel = (value) => {
+        setMessage({ tone: 'plain', text: '' })
+        if (value === AUXILIARY_VALUE) {
+          effortSeqRef.current += 1
+          setMode('auxiliary')
+          return
+        }
         const separator = value.indexOf('|')
         const nextProvider = value.slice(0, separator)
         const nextModel = value.slice(separator + 1)
+        setMode('custom')
         setProvider(nextProvider)
         setModel(nextModel)
-        setMessage({ tone: 'plain', text: '' })
         loadEfforts(nextProvider, nextModel, effort)
       }
 
@@ -554,7 +606,7 @@ window.__ModuleLoader__.load({
 
       /**
        * Persist one complete settings document through the Host.
-       * @param next - provider, model, reasoning effort, and prompt to store.
+       * @param next - mode, provider, model, reasoning effort, and prompt to store.
        */
       const persist = (next) => {
         setPhase('saving')
@@ -563,6 +615,7 @@ window.__ModuleLoader__.load({
           if (!alive.current) return
           if (answer?.settings) {
             setSaved(answer.settings)
+            setMode(answer.settings.mode === 'auxiliary' ? 'auxiliary' : 'custom')
             setProvider(answer.settings.provider)
             setModel(answer.settings.model)
             setEffort(answer.settings.reasoningEffort ?? '')
@@ -584,6 +637,7 @@ window.__ModuleLoader__.load({
       /** Store the edited settings, dropping a prompt left identical to the default. */
       const save = () => {
         persist({
+          mode,
           provider,
           model,
           reasoningEffort: effort,
@@ -600,6 +654,7 @@ window.__ModuleLoader__.load({
         setPromptDraft(defaultPrompt)
         setConfirmReset(false)
         persist({
+          mode: base.mode === 'auxiliary' ? 'auxiliary' : mode,
           provider: typeof base.provider === 'string' ? base.provider : provider,
           model: typeof base.model === 'string' ? base.model : model,
           reasoningEffort: typeof base.reasoningEffort === 'string' ? base.reasoningEffort : effort,
@@ -617,80 +672,108 @@ window.__ModuleLoader__.load({
       }
       // A saved route that no provider advertises stays selectable, so the row
       // shows exactly what the next polish will try instead of silently resetting.
+      const isAuxiliary = mode === 'auxiliary'
       const advertised = providers.some(entry => Array.isArray(entry.models)
         && entry.models.some(item => entry.id === provider && item.id === model))
-      const missing = provider !== '' && model !== '' && !advertised
-      const selected = provider !== '' && model !== '' ? `${provider}|${model}` : ''
+      const missing = !isAuxiliary && provider !== '' && model !== '' && !advertised
+      const selected = isAuxiliary
+        ? AUXILIARY_VALUE
+        : (provider !== '' && model !== '' ? `${provider}|${model}` : '')
+      const savedMode = saved?.mode === 'auxiliary' ? 'auxiliary' : 'custom'
       const savedPrompt = saved !== undefined && typeof saved.prompt === 'string' ? saved.prompt : ''
       const initialPrompt = savedPrompt !== '' ? savedPrompt : defaultPrompt
       const promptChanged = promptDraft.trim() !== initialPrompt.trim()
       const promptTooLong = promptDraft.length > maxPrompt
       const dirty = saved === undefined
-        || saved.provider !== provider || saved.model !== model || (saved.reasoningEffort ?? '') !== effort
+        || savedMode !== mode
+        || (!isAuxiliary && (saved.provider !== provider || saved.model !== model || (saved.reasoningEffort ?? '') !== effort))
         || promptChanged
 
-      const effortOptions = [h('option', { key: 'default', value: '' }, say(t, 'settingsDefault', 'Model default'))]
-      for (const item of efforts) {
-        effortOptions.push(h('option', { key: item.id, value: item.id }, item.name ?? item.id))
-      }
-      if (effort !== '' && !efforts.some(item => item.id === effort)) {
-        effortOptions.push(h('option', { key: `kept-${effort}`, value: effort }, effort))
+      const effortOptions = isAuxiliary
+        ? [h('option', { key: 'aux', value: '' }, say(t, 'settingsEffortAuxiliary', 'Follow auxiliary'))]
+        : [h('option', { key: 'default', value: '' }, say(t, 'settingsDefault', 'Model default'))]
+      if (!isAuxiliary) {
+        for (const item of efforts) {
+          effortOptions.push(h('option', { key: item.id, value: item.id }, item.name ?? item.id))
+        }
+        if (effort !== '' && !efforts.some(item => item.id === effort)) {
+          effortOptions.push(h('option', { key: `kept-${effort}`, value: effort }, effort))
+        }
       }
 
-      const modelOptions = []
+      const auxiliaryDetail = auxiliaryInfo.summary !== ''
+        ? auxiliaryInfo.summary
+        : auxiliaryInfo.automatic
+          ? say(t, 'settingsAuxiliaryAuto', 'Automatic')
+          : ''
+      const auxiliaryLabel = auxiliaryDetail !== ''
+        ? `${say(t, 'settingsAuxiliary', 'Follow DSH auxiliary model')} (${auxiliaryDetail})`
+        : say(t, 'settingsAuxiliary', 'Follow DSH auxiliary model')
+      const modelOptions = [h('option', { key: 'auxiliary', value: AUXILIARY_VALUE }, auxiliaryLabel)]
       if (missing) {
         modelOptions.push(h('option', { key: 'missing', value: selected },
           fill(say(t, 'settingsUnregistered', '{{model}} (not advertised)'), { model })))
       }
       for (const group of options) modelOptions.push(group)
 
-      const copy = h('div', { className: 'dsh-ip-copy' },
-        h('span', { key: 'name', className: 'dsh-ip-name' }, say(t, 'settingsTitle', 'Input polish model')),
-        h('span', { key: 'help', className: 'dsh-ip-help' }, say(t, 'settingsDescription', '')),
-        h('button', {
-          key: 'toggle',
-          type: 'button',
-          className: 'dsh-ip-link',
-          style: { alignSelf: 'flex-start' },
-          onClick: () => { setEditorOpen(open => !open); setConfirmReset(false) },
-        }, editorOpen
-          ? say(t, 'settingsPromptHide', 'Hide prompt')
-          : say(t, 'settingsPromptEdit', 'Edit prompt')))
+      const copy = h('div', { key: 'copy', className: 'dsh-ip-copy' },
+        h('div', { key: 'head', className: 'dsh-ip-head' },
+          h('span', { key: 'name', className: 'dsh-ip-name' }, say(t, 'settingsTitle', 'Input polish model')),
+          h('button', {
+            key: 'toggle',
+            type: 'button',
+            className: 'dsh-ip-link',
+            onClick: () => { setEditorOpen(open => !open); setConfirmReset(false) },
+          }, editorOpen
+            ? say(t, 'settingsPromptHide', 'Hide prompt')
+            : say(t, 'settingsPromptEdit', 'Edit prompt'))),
+        h('span', { key: 'help', className: 'dsh-ip-help' }, say(t, 'settingsDescription', '')))
 
       const controlCells = [
         h('select', {
           key: 'model',
-          className: 'dsh-ip-select',
+          className: 'dsh-ip-select dsh-ip-select-model',
           'aria-label': say(t, 'settingsModel', 'Model'),
           value: selected,
-          disabled: phase === 'saving' || (modelOptions.length === 0 && !missing),
+          disabled: phase === 'saving',
           onChange: event => { onPickModel(event.target.value) },
         }, modelOptions),
         h('select', {
           key: 'effort',
-          className: 'dsh-ip-select',
+          className: 'dsh-ip-select dsh-ip-select-effort',
           'aria-label': say(t, 'settingsEffort', 'Reasoning effort'),
-          value: effort,
-          disabled: phase === 'saving',
+          value: isAuxiliary ? '' : effort,
+          disabled: phase === 'saving' || isAuxiliary,
           onChange: event => { setEffort(event.target.value); setMessage({ tone: 'plain', text: '' }) },
         }, effortOptions),
         h('button', {
           key: 'save',
           type: 'button',
           className: 'dsh-ip-save',
-          disabled: phase !== 'ready' || !dirty || promptTooLong || provider === '' || model === '',
+          disabled: phase !== 'ready' || !dirty || promptTooLong || (!isAuxiliary && (provider === '' || model === '')),
           onClick: save,
         }, phase === 'saving' ? say(t, 'settingsSaving', 'Saving…') : say(t, 'settingsSave', 'Save')),
       ]
-      if (message.text !== '') {
-        controlCells.push(h('span', {
+
+      const auxHint = phase !== 'loading' && isAuxiliary
+        ? h('span', {
+          key: 'aux-hint',
+          className: 'dsh-ip-status',
+          'data-tone': auxiliaryInfo.available ? 'plain' : 'error',
+        }, auxiliaryInfo.available
+          ? say(t, 'settingsAuxiliaryActive', 'Uses the shared auxiliary model configured in DSH 0.4.0+.')
+          : say(t, 'settingsAuxiliaryFallback', 'DSH auxiliary model service is unavailable; falls back to the selected default model.'))
+        : null
+
+      const statusLine = phase !== 'loading' && message.text !== ''
+        ? h('span', {
           key: 'status',
           className: 'dsh-ip-status',
           'data-tone': message.tone,
-        }, message.text))
-      }
+        }, message.text)
+        : null
 
-      const controls = h('div', { className: 'dsh-ip-controls' },
+      const controls = h('div', { key: 'controls', className: 'dsh-ip-controls' },
         phase === 'loading'
           ? h('span', { className: 'dsh-ip-help' }, say(t, 'settingsLoading', 'Loading models…'))
           : controlCells)
@@ -730,14 +813,24 @@ window.__ModuleLoader__.load({
         : null
 
       return h('div', { className: 'dsh-ip-row' },
-        h('style', { key: 'styles' }, STYLES),
-        h('div', { key: 'main', className: 'dsh-ip-main' }, copy, controls),
+        copy,
+        controls,
+        auxHint,
+        statusLine,
         editor)
     }
 
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
+        ctx.effect(() => {
+          if (typeof document === 'undefined' || !document.head) return undefined
+          const element = document.createElement('style')
+          element.setAttribute('data-dsh-input-polish', '')
+          element.textContent = STYLES
+          document.head.appendChild(element)
+          return () => element.remove()
+        }, 'input-polish: stylesheet')
         ctx.effect(() => {
           // One locale at a time so an HMR reload that still holds the previous
           // registration only skips that language instead of failing the plugin.
@@ -748,6 +841,9 @@ window.__ModuleLoader__.load({
             } catch {
               // Already registered by the previous generation.
             }
+          }
+          if (typeof ctx.locale?.subscribe === 'function') {
+            disposers.push(ctx.locale.subscribe(notifyLocale))
           }
           return () => { for (const dispose of disposers) dispose() }
         }, 'input-polish: dictionaries')

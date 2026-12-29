@@ -306,8 +306,13 @@ export function WorkbenchPanel({ t }: WorkbenchPanelProps) {
   // Global keyboard shortcuts when no input or dialog is active.
   useEffect(() => {
     function handleKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (document.querySelector('[role="dialog"]')) return;
+      const root = document.querySelector('.htw-root');
+      if (!root || root.getClientRects().length === 0) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open], [data-menu-popup], [role="menu"]')) {
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (
         target &&

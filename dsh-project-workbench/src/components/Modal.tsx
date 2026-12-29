@@ -53,6 +53,8 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
         return;
       }
       if (event.key === 'Escape' && !event.shiftKey) {
+        const dialogs = document.querySelectorAll('[role="dialog"]');
+        if (dialogs.length > 0 && dialogs[dialogs.length - 1] !== dialog) return;
         event.preventDefault();
         if (!event.repeat) onCloseRef.current();
         return;

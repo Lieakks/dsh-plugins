@@ -185,38 +185,88 @@ async function serveVendor(req, res) {
 }
 
 /**
- * Resolve the Session's effective working directory: the working-directory
- * service when this composition mounts it, the Session header's original
- * project otherwise.
+ * Collect the Session's authorized workspace roots in priority order:
+ * 1. active `workingDirectory` projection (when mounted),
+ * 2. immutable `session.header.cwd`,
+ * 3. extra directory resources from DSH 0.4.0+ multi-folder workspaces
+ *    (`workspaceRegistry`).
  */
-function sessionRootOf(ctx, sessionId) {
-  if (typeof sessionId !== 'string' || sessionId === '') return undefined
+function sessionRootsOf(ctx, sessionId) {
+  if (typeof sessionId !== 'string' || sessionId === '') return []
   const session = ctx.sessions.get(sessionId)
-  if (session === undefined) return undefined
+  if (session === undefined) return []
+  const roots = []
+  const seen = new Set()
+  const add = (candidate) => {
+    if (typeof candidate !== 'string' || candidate.trim() === '') return
+    const trimmed = candidate.trim()
+    if (seen.has(trimmed)) return
+    seen.add(trimmed)
+    roots.push(trimmed)
+  }
+
   const workingDirectory = ctx.get('workingDirectory')
   if (workingDirectory !== undefined && typeof workingDirectory.get === 'function') {
     try {
-      const directory = workingDirectory.get(session)
-      if (typeof directory === 'string' && directory !== '') return directory
+      add(workingDirectory.get(session))
     } catch {
-      // A disposed or unavailable service falls through to the header project.
+      // A disposed or unavailable service falls through to other roots.
     }
   }
-  const cwd = session.header === undefined ? undefined : session.header.cwd
-  return typeof cwd === 'string' && cwd !== '' ? cwd : undefined
+  add(session.header === undefined ? undefined : session.header.cwd)
+
+  const primaryRoot = roots[0]
+  const registry = ctx.get('workspaceRegistry')
+  if (registry !== undefined && registry !== null) {
+    try {
+      const workspace = (typeof registry.resolveBySession === 'function' ? registry.resolveBySession(sessionId) : undefined)
+        ?? (primaryRoot !== undefined && typeof registry.resolveByPath === 'function'
+          ? registry.resolveByPath(primaryRoot)
+          : undefined)
+      if (workspace !== undefined && workspace !== null) {
+        const envId = workspace.defaultEnvironmentId
+        const env = (envId !== undefined && registry.environments !== undefined && registry.environments !== null && typeof registry.environments.get === 'function'
+          ? registry.environments.get(envId)
+          : undefined)
+          ?? (envId !== undefined && typeof registry.getEnvironment === 'function'
+            ? registry.getEnvironment(envId)
+            : undefined)
+          ?? workspace.environment
+        const collections = [
+          env !== undefined && env !== null ? env.resources : undefined,
+          workspace.resources,
+          workspace.directories,
+        ]
+        for (const list of collections) {
+          if (!Array.isArray(list)) continue
+          for (const item of list) {
+            if (typeof item === 'string') {
+              add(item)
+            } else if (item !== null && typeof item === 'object' && item.kind === 'dir') {
+              add(item.path)
+            }
+          }
+        }
+      }
+    } catch {
+      // Unavailable or incompatible workspace registry degrades to primary roots.
+    }
+  }
+  return roots
 }
 
 /**
  * Validate one requested file: exists, regular, not a link, Markdown, and
- * inside the live Session workspace.
+ * inside any live root of the Session workspace (including 0.4.0+ multi-folder
+ * environment directories).
  * @returns `{ target, facts }` or `{ error: { status, code, message } }`.
  */
 async function resolveTarget(ctx, sessionId, requested) {
   if (typeof requested !== 'string' || requested === '' || !isAbsolute(requested)) {
     return { error: { status: 400, code: 'bad-request', message: 'path must be an absolute file path' } }
   }
-  const root = sessionRootOf(ctx, sessionId)
-  if (root === undefined) {
+  const roots = sessionRootsOf(ctx, sessionId)
+  if (roots.length === 0) {
     return { error: { status: 409, code: 'session-not-live', message: 'the Session is not live in this Host' } }
   }
   if (!MARKDOWN_SUFFIXES.has(extname(requested).toLowerCase())) {
@@ -235,19 +285,30 @@ async function resolveTarget(ctx, sessionId, requested) {
   if (!facts.isFile()) {
     return { error: { status: 400, code: 'not-regular-file', message: 'the path is not a regular file' } }
   }
-  let realRoot
-  try {
-    realRoot = await realpath(resolve(root))
-  } catch {
-    return { error: { status: 409, code: 'session-not-live', message: 'the Session workspace is unavailable' } }
-  }
   let realTarget
   try {
     realTarget = await realpath(target)
   } catch {
     return { error: { status: 404, code: 'not-found', message: 'the file does not exist' } }
   }
-  if (!inside(realRoot, realTarget)) {
+  let resolvedAnyRoot = false
+  let allowed = false
+  for (const root of roots) {
+    try {
+      const realRoot = await realpath(resolve(root))
+      resolvedAnyRoot = true
+      if (inside(realRoot, realTarget)) {
+        allowed = true
+        break
+      }
+    } catch {
+      // Skip an unavailable secondary directory while checking remaining roots.
+    }
+  }
+  if (!resolvedAnyRoot) {
+    return { error: { status: 409, code: 'session-not-live', message: 'the Session workspace is unavailable' } }
+  }
+  if (!allowed) {
     return { error: { status: 403, code: 'outside-workspace', message: 'the file is outside the Session workspace' } }
   }
   try {

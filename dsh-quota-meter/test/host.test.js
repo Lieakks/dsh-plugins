@@ -58,12 +58,15 @@ function createHarness(ledgerPath, state) {
   const status = (sessionId, running) => {
     for (const handler of handlers.get('api-session/status') ?? []) handler(sessionId, running)
   }
+  const removeSession = (sessionId) => {
+    for (const handler of handlers.get('api-session/removed') ?? []) handler(sessionId)
+  }
   const close = () => {
     for (const dispose of effects.reverse()) {
       if (typeof dispose === 'function') dispose()
     }
   }
-  return { ctx, account, post, meta, status, close }
+  return { ctx, account, post, meta, status, removeSession, close }
 }
 
 test('the Host keeps one durable ledger across reloads and accounts', async () => {
@@ -148,6 +151,59 @@ test('the Host keeps one durable ledger across reloads and accounts', async () =
       assert.equal(reread.sessions.s1.used, 1)
       assert.equal(reread.sessions['legacy-1'].used, 2.5)
       assert.equal(reread.unattributed, 0.25)
+    } finally {
+      second.close()
+    }
+  } finally {
+    if (harness !== null) harness.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('rejects oversized bodies, cleans removed sessions, and flushes pending metadata writes', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'quota-meter-limits-'))
+  const ledgerPath = join(directory, 'ledger.json')
+  const state = { token: 'token-1', userId: 'u1', total: 50, signedOut: false }
+  let harness = createHarness(ledgerPath, state)
+  try {
+    let rawRoute = null
+    harness.ctx.connection.fetch.register = (spec) => {
+      rawRoute = spec.fetch
+      return () => { rawRoute = null }
+    }
+    const postRaw = async (body) => {
+      const response = await rawRoute(new Request('http://localhost/api/quota-meter', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }))
+      return response
+    }
+    await apply(harness.ctx, { ledgerPath })
+
+    // Oversized body returns 413
+    const res413 = await postRaw({ action: 'snapshot', pad: 'x'.repeat(2 * 1024 * 1024 + 10) })
+    assert.equal(res413.status, 413)
+
+    // Removing a running session clears its running count safely
+    harness.status('s-rem', true)
+    harness.removeSession('s-rem')
+    const afterRemove = await (await postRaw({ action: 'refresh', sessionIds: ['s-rem'], meta: harness.meta })).json()
+    assert.equal(afterRemove.running, 0)
+    assert.equal(afterRemove.sessions['s-rem'].used, 0)
+
+    // Debounced metadata write flushes cleanly on close()
+    const snap = await (await postRaw({ action: 'snapshot', sessionIds: ['s-flush'], meta: harness.meta })).json()
+    assert.equal(snap.sessions['s-flush'].used, 0)
+    harness.close()
+    harness = null
+    await new Promise((resolve) => setTimeout(resolve, 30))
+
+    const second = createHarness(ledgerPath, state)
+    try {
+      await apply(second.ctx, { ledgerPath })
+      const reread = await second.post({ action: 'snapshot', sessionIds: ['s-flush'], meta: second.meta })
+      assert.ok(reread.sessions['s-flush'])
     } finally {
       second.close()
     }

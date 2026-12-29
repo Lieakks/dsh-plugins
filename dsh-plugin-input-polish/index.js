@@ -42,7 +42,7 @@ const JOB_TTL_MS = 30 * 60_000
  * The polish model is deliberately not the Session model: rewriting a draft is
  * a small, high-volume task, so it defaults to a fast model at low effort.
  */
-const DEFAULT_SETTINGS = { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'low' }
+const DEFAULT_SETTINGS = { mode: 'custom', provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'low' }
 
 /** Instructions for the rewriting call; the draft never becomes a Session message. */
 const SYSTEM_PROMPT = `You rewrite one chat message that a user is about to send to an AI coding agent. Produce a version the agent can act on with the least ambiguity.
@@ -169,31 +169,192 @@ function cleanAnswer(text) {
   return answer
 }
 
+/** Format a compact route label from provider/model/effort. */
+function formatModelLabel(provider, model, reasoningEffort) {
+  if (typeof model !== 'string' || model === '') return ''
+  const head = typeof provider === 'string' && provider !== '' ? `${provider}/${model}` : model
+  return typeof reasoningEffort === 'string' && reasoningEffort !== '' ? `${head} @${reasoningEffort}` : head
+}
+
 /**
- * Rewrite one draft with the configured polish model.
+ * Inspect whether DSH 0.4.0+ exposes the shared auxiliary-model service,
+ * without triggering any provider I/O.
+ */
+function inspectAuxiliary(ctx) {
+  let aux
+  try {
+    aux = ctx.get('auxiliaryModel')
+  } catch {
+    aux = undefined
+  }
+  if (aux === undefined || aux === null) {
+    return { available: false, automatic: false, summary: '' }
+  }
+  let automatic = false
+  let summary = ''
+  try {
+    const rawModel = typeof aux.config?.model?.get === 'function' ? aux.config.model.get() : aux.config?.model
+    const rawEffort = typeof aux.config?.reasoningEffort?.get === 'function' ? aux.config.reasoningEffort.get() : aux.config?.reasoningEffort
+    if (rawModel === 'automatic') {
+      automatic = true
+    } else if (rawModel && typeof rawModel === 'object' && typeof rawModel.model === 'string' && rawModel.model !== '') {
+      summary = formatModelLabel(rawModel.provider, rawModel.model, rawEffort)
+    }
+    if (summary === '') {
+      const shared = typeof aux.getShared === 'function' ? aux.getShared() : (aux.shared ?? aux.config)
+      if (shared && typeof shared === 'object' && typeof shared.model === 'string' && shared.model !== '') {
+        summary = formatModelLabel(shared.provider, shared.model, shared.reasoningEffort)
+      } else if (typeof aux.list === 'function') {
+        const descriptors = aux.list()
+        if (Array.isArray(descriptors)) {
+          const entry = descriptors.find((item) => item && (item.id === 'translation' || item.id === 'session-title'))
+          if (entry && typeof entry.model === 'string' && entry.model !== '') {
+            summary = formatModelLabel(entry.provider, entry.model, entry.reasoningEffort)
+          }
+        }
+      }
+    }
+  } catch {
+    // Keep available=true when the service exists even if metadata is unreadable.
+  }
+  return { available: true, automatic, summary }
+}
+
+/**
+ * Resolve the DSH 0.4.0+ shared auxiliary model into a `prepareCall` request.
+ * Returns null when the service is absent (DSH <0.4.0) or yields no usable route.
+ */
+async function resolveAuxiliaryRoute(ctx, fallbackSettings, signal) {
+  let aux
+  try {
+    aux = ctx.get('auxiliaryModel')
+  } catch {
+    aux = undefined
+  }
+  if (aux === undefined || aux === null) return null
+
+  const primary = { provider: fallbackSettings.provider, model: fallbackSettings.model }
+  const tryResolve = async (target) => {
+    if (!target || typeof target.resolve !== 'function') return null
+    const resolved = await target.resolve(primary, signal)
+    if (resolved && typeof resolved === 'object' && resolved.route && typeof resolved.route === 'object') {
+      const route = resolved.route
+      if (typeof route.provider === 'string' && typeof route.model === 'string' && route.model !== '') {
+        return {
+          route,
+          configure: typeof resolved.configure === 'function' ? resolved.configure : undefined,
+        }
+      }
+    }
+    return null
+  }
+
+  try {
+    if (typeof aux.select === 'function') {
+      const task = { id: 'input-polish', defaultModel: 'auxiliary', defaultEffort: 'inherit' }
+      const warn = (message) => { ctx.logger?.warn?.(`input-polish: ${message}`) }
+      const selected = await aux.select(task, warn, primary, signal)
+      if (selected && typeof selected === 'object' && selected.route && typeof selected.route === 'object') {
+        const route = selected.route
+        if (typeof route.provider === 'string' && typeof route.model === 'string' && route.model !== '') {
+          return {
+            route,
+            configure: typeof selected.configure === 'function' ? selected.configure : undefined,
+          }
+        }
+      }
+    }
+
+    const direct = await tryResolve(aux)
+    if (direct !== null) return direct
+
+    let slot = null
+    if (typeof aux.get === 'function') {
+      slot = aux.get('translation') ?? aux.get('session-title') ?? null
+    }
+    if (slot === null && typeof aux.list === 'function') {
+      const items = aux.list()
+      if (Array.isArray(items)) {
+        slot = items.find((item) => item && typeof item.resolve === 'function') ?? null
+      }
+    }
+    const viaSlot = await tryResolve(slot)
+    if (viaSlot !== null) return viaSlot
+
+    const rawModel = typeof aux.config?.model?.get === 'function' ? aux.config.model.get() : aux.config?.model
+    const rawEffort = typeof aux.config?.reasoningEffort?.get === 'function' ? aux.config.reasoningEffort.get() : aux.config?.reasoningEffort
+    if (rawModel && typeof rawModel === 'object' && typeof rawModel.provider === 'string' && typeof rawModel.model === 'string' && rawModel.model !== '') {
+      const route = { provider: rawModel.provider, model: rawModel.model }
+      if (typeof rawEffort === 'string' && rawEffort !== '') {
+        route.reasoningEffort = rawEffort
+      }
+      return { route, configure: undefined }
+    }
+
+    const shared = typeof aux.getShared === 'function' ? aux.getShared() : (aux.shared ?? aux.config)
+    if (shared && typeof shared === 'object' && typeof shared.provider === 'string' && typeof shared.model === 'string' && shared.model !== '') {
+      const route = { provider: shared.provider, model: shared.model }
+      if (typeof shared.reasoningEffort === 'string' && shared.reasoningEffort !== '') {
+        route.reasoningEffort = shared.reasoningEffort
+      }
+      return { route, configure: undefined }
+    }
+  } catch (error) {
+    if (signal.aborted) throw new PolishError('timeout', 'the polish request timed out', 504)
+    ctx.logger?.warn?.(`input-polish: auxiliary model resolution failed, falling back: ${messageOf(error)}`)
+  }
+  return null
+}
+
+/**
+ * Rewrite one draft with the configured polish model (or DSH 0.4.0+ auxiliary model).
  * @param ctx - the plugin Context.
- * @param settings - provider, model, and reasoning effort chosen for polishing.
+ * @param settings - provider, model, mode, and reasoning effort chosen for polishing.
  * @param draft - the composer draft.
  * @param session - the Session supplying context.
  * @param signal - job cancellation.
+ * @param onResolved - optional callback notified with the concrete model label.
  * @returns the rewritten message.
  */
-async function rewrite(ctx, settings, draft, session, signal) {
+async function rewrite(ctx, settings, draft, session, signal, onResolved) {
   const transcript = buildTranscript(session)
   const instruction = transcript === ''
     ? `Draft to rewrite:\n${draft}`
     : `Conversation so far (context only; do not continue it):\n${transcript}\n\nDraft to rewrite:\n${draft}`
-  const controls = settings.reasoningEffort === undefined || settings.reasoningEffort === ''
-    ? {}
-    : { reasoningEffort: settings.reasoningEffort }
+
+  let auxResolved = null
+  if (settings.mode === 'auxiliary') {
+    auxResolved = await resolveAuxiliaryRoute(ctx, settings, signal)
+  }
+
   let prepared
-  try {
-    prepared = await ctx.llm.prepareCall({ provider: settings.provider, model: settings.model, ...controls }, signal)
-  } catch (error) {
-    if (signal.aborted) throw new PolishError('timeout', 'the polish request timed out', 504)
-    // An unknown route or an effort the model rejects is a configuration problem the
-    // user fixes in Settings, never a silent downgrade to another model.
-    throw new PolishError('model-unavailable', messageOf(error), 409)
+  if (auxResolved !== null) {
+    const label = formatModelLabel(auxResolved.route.provider, auxResolved.route.model, auxResolved.route.reasoningEffort)
+    if (typeof onResolved === 'function' && label !== '') onResolved(`auxiliary (${label})`)
+    try {
+      prepared = auxResolved.configure !== undefined
+        ? await ctx.llm.prepareCall(auxResolved.route, signal, auxResolved.configure)
+        : await ctx.llm.prepareCall(auxResolved.route, signal)
+    } catch (error) {
+      if (signal.aborted) throw new PolishError('timeout', 'the polish request timed out', 504)
+      throw new PolishError('model-unavailable', messageOf(error), 409)
+    }
+  } else {
+    const controls = settings.reasoningEffort === undefined || settings.reasoningEffort === ''
+      ? {}
+      : { reasoningEffort: settings.reasoningEffort }
+    if (typeof onResolved === 'function') {
+      const label = formatModelLabel(settings.provider, settings.model, settings.reasoningEffort)
+      if (label !== '') onResolved(settings.mode === 'auxiliary' ? `fallback (${label})` : label)
+    }
+    try {
+      prepared = await ctx.llm.prepareCall({ provider: settings.provider, model: settings.model, ...controls }, signal)
+    } catch (error) {
+      if (signal.aborted) throw new PolishError('timeout', 'the polish request timed out', 504)
+      // An unknown route or an effort the model rejects is a configuration problem the
+      // user fixes in Settings, never a silent downgrade to another model.
+      throw new PolishError('model-unavailable', messageOf(error), 409)
+    }
   }
   const stream = prepared.stream({
     ...prepared.config,
@@ -234,6 +395,7 @@ async function rewrite(ctx, settings, draft, session, signal) {
 function settingsOf(config) {
   const pick = (value, fallback) => typeof value === 'string' && value.trim() !== '' ? value.trim() : fallback
   return {
+    mode: config?.mode === 'auxiliary' ? 'auxiliary' : 'custom',
     provider: pick(config?.provider, DEFAULT_SETTINGS.provider),
     model: pick(config?.model, DEFAULT_SETTINGS.model),
     reasoningEffort: typeof config?.reasoningEffort === 'string'
@@ -298,7 +460,9 @@ export function apply(ctx, config) {
   const runJob = async (job) => {
     const session = sessionOf(ctx, job.sessionId)
     try {
-      const text = await rewrite(ctx, job.settings, job.draft, session, job.controller.signal)
+      const text = await rewrite(ctx, job.settings, job.draft, session, job.controller.signal, (label) => {
+        job.model = label
+      })
       if (job.controller.signal.aborted) throw new PolishError('cancelled', 'the polish job was cancelled', 499)
       job.status = 'done'
       job.text = text
@@ -339,7 +503,7 @@ export function apply(ctx, config) {
    */
   const startJob = (sessionId, draft) => {
     const existing = jobs.get(sessionId)
-    if (existing !== undefined && existing.status === 'running') return existing
+    if (existing !== undefined && existing.status === 'running' && existing.cancelled !== true) return existing
     const settings = effectiveSettings()
     const controller = new AbortController()
     const job = {
@@ -347,9 +511,9 @@ export function apply(ctx, config) {
       sessionId,
       draft,
       settings,
-      model: settings.provider === ''
-        ? settings.model
-        : `${settings.provider}/${settings.model}${settings.reasoningEffort === '' ? '' : ` @${settings.reasoningEffort}`}`,
+      model: settings.mode === 'auxiliary'
+        ? 'auxiliary'
+        : formatModelLabel(settings.provider, settings.model, settings.reasoningEffort),
       status: 'running',
       startedAt: Date.now(),
       controller,
@@ -424,6 +588,8 @@ export function apply(ctx, config) {
           model: candidate.model,
           reasoningEffort: candidate.reasoningEffort,
         }
+        if (candidate.mode === 'auxiliary') merged.mode = 'auxiliary'
+        else delete merged.mode
         // An empty prompt means "use the built-in one", so drop the key rather than
         // storing an empty string that reads like a configured value.
         if (candidate.prompt.trim() === '') delete merged.prompt
@@ -491,6 +657,7 @@ export function apply(ctx, config) {
           ok: true,
           settings: state.settings,
           defaults: { ...DEFAULT_SETTINGS, prompt: SYSTEM_PROMPT },
+          auxiliary: inspectAuxiliary(ctx),
           maxPromptChars: MAX_PROMPT_CHARS,
         }
       case 'saveSettings':

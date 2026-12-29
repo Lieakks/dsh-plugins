@@ -20,19 +20,23 @@
 - 按包名（npm 发布包）：`plugin_manager install_bundle target=@lieakks/<目录名>`
 - 按本地目录（`link:` 到 clone，改代码即时生效）：`plugin_manager install_bundle target=<本仓库路径>/<插件目录>`
 
-六个插件均已发布到 npm，scope 为 `@lieakks`；已发布版本与下载入口以 [index.json](index.json) 为准，各插件当前仓库版本见各自目录下的 `package.json`；项目工作台 1.3.0、皮肤 1.0.5、额度消耗 1.1.0 已发布到 npm。
+六个插件均已发布到 npm，scope 为 `@lieakks`；已发布版本与下载入口以 [index.json](index.json) 为准，各插件当前仓库版本见各自目录下的 `package.json`；已发布到 npm：项目工作台 1.3.1、皮肤 1.0.6、额度消耗 1.1.1、Markdown 编辑器 1.2.0、账号余额 1.0.4、输入润色 1.1.0。
 
 ## 兼容性声明（engines.dsh）
 
 `engines.dsh` 只声明**验证过**的 DSH 版本窗口，不写"大概能用"的范围：
 
-- 四个既有插件（账号余额、皮肤、Markdown 编辑器、输入润色）：`>=0.2.2-rc.5 <0.3.1-0` —— 覆盖 0.2.2 / 0.2.3 / 0.3.0 三条补丁线；实测 `0.2.2-rc.3`、`0.2.2-rc.5`、`0.2.3-alpha.3`、`0.3.0-rc.1`。0.3.0-rc.1 上验证到：插件行装载、markdown 读写路由注册（其余插件的界面表现由使用者确认）
-- 项目工作台（`dsh-project-workbench`）：`>=0.3.0-rc.2 <0.3.1-0` —— 在 `0.3.0-rc.2` 上验证插件行装载、`main` / `sidebar.panellist` 槽位注册、Host 路由 `/project-workbench/state`、`/project-workbench/save` 与 `/project-workbench/document` 注册、`projectsRoot` Config schema 及本机文件夹/附件读写单元测试；1.1.0 起需要 Host 的 `webServer` 路由与可写目录
-- 额度消耗（`dsh-quota-meter`）：`>=0.3.0-rc.2 <0.3.1-0` —— 在 `0.3.0-rc.2` 上验证 Host 路由、Host 账本持久化、旧浏览器账本迁移、账号分桶与 `conversation.composer.dock` 槽位；1.1.0 起账本落 Host，依赖 `connection.fetch` 路由、`sessions` / `deepseekAccount` 服务与可写数据目录
+- 四个既有插件（账号余额、皮肤、Markdown 编辑器、输入润色）：`>=0.2.2-rc.5 <0.4.1-0` —— 覆盖 0.2.2 / 0.2.3 / 0.3.0 / 0.4.0-rc 四条补丁线；早期实测 `0.2.2-rc.3`、`0.2.2-rc.5`、`0.2.3-alpha.3`、`0.3.0-rc.1`，并针对 `0.4.0-rc` 完成 Cordis 服务键、`EventOptions`、多目录工作区、辅助模型与 UI 适配（已在本机 DSH Desktop `0.4.0-rc.1` 实测验证）
+- 项目工作台（`dsh-project-workbench`）：`>=0.3.0-rc.2 <0.4.1-0` —— 在 `0.3.0-rc.2` 上验证插件行装载、`main` / `sidebar.panellist` 槽位注册、Host 路由 `/project-workbench/state`、`/project-workbench/save` 与 `/project-workbench/document` 注册、`projectsRoot` Config schema 及本机文件夹/附件读写单元测试，并适配 `0.4.0-rc`
+- 额度消耗（`dsh-quota-meter`）：`>=0.3.0-rc.2 <0.4.1-0` —— 在 `0.3.0-rc.2` 上验证 Host 路由、Host 账本持久化、旧浏览器账本迁移、账号分桶与 `conversation.composer.dock` 槽位，并适配 `0.4.0-rc`
 - 这是"同一补丁线内向后兼容"的声明，**不等于**窗口里每个版本都逐个验过；DSH 每跨一条补丁线，先在新版本上把插件跑一遍，再放宽上界并发布
 - 历史：包括额度消耗在内的五个既有插件，1.1.0 之前写的是 `>=0.2.2-0 <0.3.0`，覆盖了整个 0.2.x 线（含从未运行的 `0.2.2-0`、`0.2.2-rc.4` 以及未来的 `0.2.3+`），与实际验证不符，已统一收紧
 
 ## dsh-project-workbench（项目工作台）
+
+### 1.3.1 — 2026-12-27
+
+- **适配 DSH `0.4.0-rc` 与缺陷修复**：`engines.dsh` 扩到 `>=0.3.0-rc.2 <0.4.1-0`；加固全局快捷键（过滤 IME 组合态、`alertdialog`/原生弹窗/菜单与面板隐藏态，避免干扰 `0.4.0` 会话全文搜索）；修复嵌套弹窗按 `Esc` 同时关闭下层弹窗的问题；浏览器端请求路由改为按 `document.baseURI` 解析；接入 `locale.subscribe` 实时语言切换
 
 ### 1.3.0 — 2026-12-22
 
@@ -88,6 +92,12 @@
 
 ## dsh-markdown-editor（侧边栏 Markdown 编辑器）
 
+### 1.2.0 — 2026-12-27
+
+- **适配 DSH `0.4.0-rc` 多目录工作区**：Host 端 `sessionRootsOf` 支持从 `workspaceRegistry` 读取环境内的附加目录（在 `0.4.0-rc.1` 上对齐 `registry.environments.get(defaultEnvironmentId)`，并兼容 `workingDirectory`、`session.header.cwd`、`getEnvironment` 与多种资源结构），多文件夹工作区内的 Markdown 文件均可正常读取与保存
+- **壁纸模式与主题判定修复**：`isDarkTheme()` 解析色值透明度，当 `--dsw-alias-bg-base` 被皮肤插件置为透明时回退到 `--dsw-alias-label-primary` 亮度与 `data-theme` 判断，避免 Vditor 误切深/浅色
+- **稳定性与性能**：修复语言读取 API（优先 `ctx.locale.getSnapshot().active`，保留 `getLocale` 兼容）并支持语言切换即时刷新及 Vditor `en_US`/`zh_CN` 跟随；`drafts` 草稿表增加 40 条 LRU 上限；样式提升到 `document.head` 单例注入；补充 `save()` / `reloadFromDisk()` 卸载守卫并改用 `document.baseURI` 解析路由；`engines.dsh` 扩到 `>=0.2.2-rc.5 <0.4.1-0`
+
 ### 1.1.4 — 2026-12-13
 
 - 适配 DSH 0.3.0：`engines.dsh` 扩到 `>=0.2.2-rc.5 <0.3.1-0`，在 `0.3.0-rc.1` 上确认插件行装载、两条读写路由与 vendor 静态路由注册（未鉴权请求被 `webServer` 以 401 拒绝）
@@ -121,6 +131,11 @@
 
 ## dsh-account-balance（账号余额）
 
+### 1.0.4 — 2026-12-27
+
+- **适配 DSH `0.4.0-rc` `remote.account` 与 `accountUi`**：保留 `inject` 中的 `'remote.account'`（DSH `0.4.0-rc` 的 Cordis `normalizeServiceName` 会自动规范化为 `remote:account`，避免未声明依赖导致 `apply` 抛错）；优先复用 `accountUi.clientMetadata`，并额外监听 `account-ui/change` 与 `account-ui/refresh` 事件
+- **即时响应与缺陷修复**：监听 `deepseek-account/signed-out`、`deepseek-account/session-expired` 与 `credentials/record-updated` 实时刷新；修复仅有赠送余额时显示「暂无余额」且总额为 0 的问题；补充 `disposed` 卸载守卫；合并重复 CSS 规则并将 `<style>` 提升到 `document.head` 单例注入；`engines.dsh` 扩到 `>=0.2.2-rc.5 <0.4.1-0`
+
 ### 1.0.3 — 2026-12-13
 
 - 适配 DSH 0.3.0：`engines.dsh` 扩到 `>=0.2.2-rc.5 <0.3.1-0`；`0.3.0-rc.1` 上 `remote.account` 仍提供 `getBalance`，插件行正常装载
@@ -140,6 +155,10 @@
 - 未登录、读取失败有独立提示并可重试
 
 ## dsh-skins（皮肤）
+
+### 1.0.6 — 2026-12-27
+
+- **适配 DSH `0.4.0-rc` 与跨插件弹窗兼容**：磨砂吸顶底板扩展至 `[class*="_pageBar"]`、`[class*="_searchBar"]`、`[class*="_stickyHeader"]`、`[class*="_filterBar"]`（覆盖新版双栏插件页与会话全文搜索栏）；修正装饰性兄弟遮罩携带 `aria-hidden="true"`（如项目工作台 `Modal`）时被漏判或误清理的问题；`engines.dsh` 扩到 `>=0.2.2-rc.5 <0.4.1-0`
 
 ### 1.0.5 — 2026-12-22
 
@@ -173,6 +192,12 @@
 
 ## dsh-quota-meter（额度消耗）
 
+### 1.1.1 — 2026-12-27
+
+- **持久化合并与安全限制**：高频状态变更（`noteStatus`、`noteSpendSource`、`prepareSessions`）改为 1 秒防抖合并写盘，并在卸载时强制刷盘（余额下降、导入、账号切换与周期基准仍立即写盘）；新增 2 MiB 请求体上限保护（超限返回 HTTP 413）
+- **内存与监听泄漏修复**：Host 在 `api-session/removed` 时清理 `statuses` 与 `parents` 映射；Client 修复 `inventory.list()` 异步完成前卸载导致 `window` 事件监听泄漏的竞态
+- **界面与 `0.4.0-rc` 适配**：`QuotaMeter` 接入 `locale.subscribe` 实时语言切换，并将 `<style>` 提升到 `document.head` 单例注入；`detect()` 改为在 `try/catch` 内优先通过 `ctx.get('remote.pluginInventory')` 安全读取插件清单，避免触发 Cordis `0.4.0-rc` 未注入服务守卫异常；补充 DSH `0.4.0+` 辅助模型调用的统计归属说明；`engines.dsh` 扩到 `>=0.3.0-rc.2 <0.4.1-0`
+
 ### 1.1.0 — 2026-12-17
 
 - 账本从浏览器 `localStorage` 迁到 Host：默认写入 `$DSH_HOME/data/quota-meter/ledger.json`，使用临时文件 + `fsync` + 原子改名；无法解析的账本会改名保留。浏览器只读取 Host 快照，多个标签页、多个浏览器共享同一份用量，不会再互相覆盖
@@ -201,6 +226,12 @@
 - 按“两次读数之间谁在跑”把余额下降分摊给会话；充值、退款导致的余额上升不计入消耗
 
 ## dsh-plugin-input-polish（输入润色）
+
+### 1.1.0 — 2026-12-27
+
+- **联动 DSH `0.4.0-rc` 辅助模型**：在「设置 → 通用 → 输入润色模型」下拉框新增「跟随 DSH 辅助模型」选项；`0.4.0-rc.1` 下对齐 `auxiliaryModel.select(task, warn, primary, signal)` 与 volatile `config.model.get()` / `config.reasoningEffort.get()`（支持 `automatic` 自动状态展示），`0.2.x/0.3.x` 无此服务时平滑回退到默认润色模型，保留独立模型选择与自定义提示词能力
+- **设置行布局修复**：将「输入润色模型」重构为上下堆叠的全宽布局（标题/编辑提示词行 `.dsh-ip-head`、独立可换行控件行 `.dsh-ip-controls`、左对齐独立状态提示行 `.dsh-ip-status`），修复设置弹窗内左侧文案被挤压成竖排及右侧裁切问题
+- **竞态与体验修复**：修复取消润色后立刻重发误复用旧任务的问题；修复快速切换模型时 `loadEfforts` 返回乱序覆盖的竞态；接入 `locale.subscribe` 实时语言切换；`<style>` 提升到 `document.head` 单例注入并补充 `prefers-reduced-motion`；`engines.dsh` 扩到 `>=0.2.2-rc.5 <0.4.1-0`
 
 ### 1.0.2 — 2026-12-13
 

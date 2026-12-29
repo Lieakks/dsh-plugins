@@ -28,7 +28,7 @@ plugin_manager install_bundle target=<本仓库路径>/dsh-account-balance
 
 - 余额通过 Harness 自带的账号接口读取，**浏览器侧不接触登录凭据**
 - 只在浏览器本地缓存读数，不上传任何数据
-- 兼容 DSH `>=0.2.2-0 <0.3.0`
+- 兼容 DSH `>=0.2.2-rc.5 <0.4.1-0`
 
 ## 与其它插件的关系
 
